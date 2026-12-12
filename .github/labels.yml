@@ -142,6 +142,12 @@ labels:
     description: "Question rather than actionable issue."
     class: meta
 
+  # ---- repo-local (QuADMESH only) ----
+  - name: "downstream-api"
+    color: "5319e7"
+    description: "Tracks CHILmesh API changes required by QuADMESH."
+    class: functional
+
 # ---- Deprecated (migration in flight; will be deleted after migration completes) ----
 # Migration to minimal label taxonomy (spec 007, 2026-05-31). Each entry maps the old
 # form to its canonical replacement per ADR-0001. Remap before delete per the migration

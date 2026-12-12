@@ -14,9 +14,11 @@ Otherwise mesh-dependent tests skip with the stated reason. Fork pull requests
 receive no `VALENCE_TOKEN`, so skips are expected.
 
 ```bash
-VALENCE_TOKEN=<token> python scripts/fetch_fixtures.py
+python scripts/fetch_fixtures.py  # VALENCE_TOKEN loaded via use-env-secret
 ```
 
 `Mixed_Test.14` was removed from Valence registry (#347) and is never pinned.
 
 Set `QUADMESH_NO_FETCH=1` to skip the network even when a token is set; the bundled fallback rule still applies.
+
+Token handling: do not pass `VALENCE_TOKEN` inline in a shell command. Use the `use-env-secret` skill to load it from a local `.env`.
