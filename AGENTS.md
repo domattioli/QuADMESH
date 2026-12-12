@@ -27,17 +27,13 @@ bash scripts/dev_setup.sh
 . .venv/bin/activate
 pytest tests/
 python -m quadmesh.cli input.14 -o output.14
-# Optional: provision Valence fixtures.
-VALENCE_TOKEN=<token> python scripts/fetch_fixtures.py
 ```
 
 `scripts/dev_setup.sh` creates `.venv` and installs `quadmesh[dev]`, which pulls `chilmesh>=1.5.5` from PyPI. To develop against a local CHILmesh checkout, set `QUADMESH_CHILMESH_SRC=<path>` (for example `../CHILmesh`); the script then editable-installs that checkout. This override is optional.
 
 ## Testing and data
 
-The `.14` fixtures are not vendored. They are fetched from the `domattioli/Valence` registry into the gitignored `tests/fixtures/meshes/` directory and checked against pinned SHA-256 hashes. Access requires `VALENCE_TOKEN`. Forks have no secret and skip unavailable fixtures.
-
-Without that token, Valence-dependent tests skip. The faithfulness gate also uses meshes bundled with `chilmesh.data` when those files are available. See `tests/fixtures/README.md` for the fixture protocol.
+Valence `.14` fixtures are fetched into the gitignored `tests/fixtures/meshes/` and checked against pinned SHA-256 hashes. Without access, Valence-dependent tests skip. The provisioning protocol and token handling are in `tests/fixtures/README.md`. To use `VALENCE_TOKEN` from a local `.env`, use the `use-env-secret` skill; never put the token on a command line.
 
 ## Project conventions
 
@@ -45,16 +41,6 @@ CHILmesh is an external dependency. Use its public APIs, including `ccw_edges_ar
 
 Use `docs/MAPPING.md` to check MATLAB parity and current port coverage before changing algorithm behavior.
 
-## Branch policy
-
-The default working branch is `development`. Releases go through a pull request from `development` to `main`. Never push directly to `main` and never force push.
-
-## Related repositories
-
-`domattioli/CHILmesh` provides mesh data structures, smoothing, and quality analysis. `domattioli/ADMESH` provides adaptive mesh generation. `domattioli/Valence` is the authoritative test-mesh registry.
-
 ## Governance
-This repo is a downstream consumer of `domattioli/DomI`.
-Universal git, coding dispatch, secrets, session lifecycle, and communication rules live in DomI `.claude/policies/`.
-`scripts/instructions_on_start.sh` checks `.domi-pin` drift at session start.
-During spec-kit work, artifacts live in local `.specify/` and `specs/`; the final implementation task moves them to DomI `specs/consumers/quadmesh/`.
+
+This repo is a downstream consumer of `domattioli/DomI`; universal rules live in DomI `.claude/policies/`. `scripts/instructions_on_start.sh` checks `.domi-pin` drift at session start. During spec-kit work, artifacts live in local `.specify/` and `specs/`; the final implementation task moves them to DomI `specs/consumers/quadmesh/`.
