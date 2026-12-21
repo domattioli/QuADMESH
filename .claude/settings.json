@@ -15,10 +15,7 @@
     }
   },
   "enabledPlugins": {
-    "caveman@caveman": true,
-    "sync-from-domi@DomI": true,
-    "request-from-domi@DomI": true,
-    "introspect@DomI": true
+    "caveman@caveman": true
   },
   "permissions": {
     "allow": [
