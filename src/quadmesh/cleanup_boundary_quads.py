@@ -302,7 +302,8 @@ def _merge_keeps_mesh_valid(
 
 
 def cleanup_boundary_quads(
-    mesh: CHILmesh, can_remove_edges: bool = True, protected_points=None
+    mesh: CHILmesh, can_remove_edges: bool = True, protected_points=None,
+    compute_layers: bool = True,
 ) -> CHILmesh:
     """Single pass. Loop caller until stable.
 
@@ -313,6 +314,7 @@ def cleanup_boundary_quads(
         protected_points: Optional (n, 2) coordinates. A collapse that would
             delete a vertex at one of these points, or a shift that would
             move one, is skipped. Default None (MATLAB-faithful: no pinning).
+        compute_layers: False skips the layer peel of a rebuilt mesh.
     """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh
@@ -361,8 +363,11 @@ def cleanup_boundary_quads(
         if not deleted:
             return mesh
         new_rows = np.delete(new_rows, deleted, axis=0)
-        out = CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None))
-        return remove_unused_vertices(out)
+        # The rebuild below drops the stranded vertices, so ``out`` itself needs no
+        # layers, adjacency or KD-trees (#137).
+        out = CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None),
+                       compute_layers=False, compute_adjacencies=False, build_spatial_indices=False)
+        return remove_unused_vertices(out, compute_layers=compute_layers)
     else:
         # Shift: move corner toward opposing until angle <= target.
         for _elem_id, corner, opposing, _ci, _verts, p_prev, p_next in bad:
@@ -376,4 +381,5 @@ def cleanup_boundary_quads(
             if creates_fold(new_pts, rows, shifted, rows).any():
                 continue  # shift would fold the quad
             new_pts = shifted
-        return CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None))
+        return CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None),
+                        compute_layers=compute_layers, compute_adjacencies=True)

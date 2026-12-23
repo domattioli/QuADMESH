@@ -362,7 +362,8 @@ def _cleanup_until_stable(mesh: CHILmesh, can_remove_edges: bool, protected_poin
     while True:
         n_before = mesh.n_elems
         mesh = cleanup_boundary_quads(
-            mesh, can_remove_edges=can_remove_edges, protected_points=protected_points
+            mesh, can_remove_edges=can_remove_edges, protected_points=protected_points,
+            compute_layers=False,
         )
         if mesh.n_elems >= n_before:
             return mesh
@@ -386,8 +387,8 @@ def _improve_topology(
         while inner < max_inner_iter:
             inner += 1
             n_before = mesh.n_elems
-            mesh = doublet_collapse(mesh)
-            mesh = quad_vertex_merge(mesh)
+            mesh = doublet_collapse(mesh, compute_layers=False)
+            mesh = quad_vertex_merge(mesh, compute_layers=False)
             if mesh.n_elems >= n_before:
                 break
 
@@ -439,6 +440,7 @@ def post_process_routine(
         protected_points = boundary_points(mesh)
     if not preserve_boundary:
         protected_points = None
+    source = mesh
 
     def improve(m: CHILmesh) -> CHILmesh:
         return _improve_topology(
@@ -464,4 +466,9 @@ def post_process_routine(
         from .repair import repair_chilmesh
         mesh = repair_chilmesh(mesh)
 
+    # The rebuilds above skip the layer peel; the result needs it once (#137).
+    # A mesh whose elements did not change has layers only if ``source`` had them.
+    changed = not np.array_equal(mesh.connectivity_list, source.connectivity_list)
+    if mesh.n_layers == 0 and mesh.n_elems and (changed or source.n_layers):
+        mesh.peel_layers()
     return mesh

@@ -164,12 +164,14 @@ def _plan(
     return _Merge(quality, elem, a, point, neighbours, rows)
 
 
-def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
+def quad_vertex_merge(mesh: CHILmesh, compute_layers: bool = True) -> CHILmesh:
     """One pass of guarded vertex merges. Caller may loop until nothing changes.
 
     Accepted merges are applied best result first, and each one claims its five
     elements for the pass. The rest of the mesh is untouched, so a merge that
     shares no element with an earlier one keeps the quality it was planned with.
+
+    ``compute_layers=False`` skips the layer peel of the new mesh.
 
     Returns:
         A new CHILmesh without the removed quads and vertices, or ``mesh``
@@ -202,5 +204,8 @@ def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
         conn[kept] = plan.rows
         points[plan.keep] = plan.point
 
-    out = CHILmesh(conn[~deleted], points, grid_name=getattr(mesh, "grid_name", None))
-    return remove_unused_vertices(out)
+    # The rebuild below drops the stranded vertices, so ``out`` itself needs no
+    # layers, adjacency or KD-trees (#137).
+    out = CHILmesh(conn[~deleted], points, grid_name=getattr(mesh, "grid_name", None),
+                   compute_layers=False, compute_adjacencies=False, build_spatial_indices=False)
+    return remove_unused_vertices(out, compute_layers=compute_layers)

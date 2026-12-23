@@ -46,11 +46,12 @@ def fuse_doublet(row_a, row_b, v: int) -> Optional[list[int]]:
     return [other if w == v else w for w in a]
 
 
-def doublet_collapse(mesh: CHILmesh) -> CHILmesh:
+def doublet_collapse(mesh: CHILmesh, compute_layers: bool = True) -> CHILmesh:
     """Collapse every valence-2 interior vert whose two adjacent elems are quads.
 
     Returns a new CHILmesh with affected pairs merged into single quads, and
     unreferenced verts pruned. Returns ``mesh`` itself when there is no doublet.
+    ``compute_layers=False`` skips the layer peel of the new mesh.
     """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh  # No quads, nothing to do.
@@ -82,5 +83,8 @@ def doublet_collapse(mesh: CHILmesh) -> CHILmesh:
 
     keep_mask = ~consumed
     new_rows = new_rows[keep_mask]
-    out = CHILmesh(new_rows, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None))
-    return remove_unused_vertices(out)
+    # A collapse always strands a vertex, so remove_unused_vertices rebuilds
+    # ``out``: it needs no layers, adjacency or KD-trees of its own (#137).
+    out = CHILmesh(new_rows, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None),
+                   compute_layers=False, build_spatial_indices=False)
+    return remove_unused_vertices(out, compute_layers=compute_layers)
