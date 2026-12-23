@@ -50,11 +50,12 @@ def classify_element(row: np.ndarray) -> str:
 
 
 def element_vertex_ids(row: np.ndarray) -> tuple[int, ...]:
-    """Distinct vertex IDs in CCW order (drops -1 padding and trailing duplicate of v0)."""
-    verts = [int(x) for x in row if int(x) != -1]
-    if len(verts) == 4 and verts[3] == verts[0]:
-        verts = verts[:3]
-    return tuple(verts)
+    """Distinct vertex IDs in row order: drops -1 padding and every repeated ID.
+
+    A triangle in a 4-column row can repeat any vertex (``[a,b,c,a]``,
+    ``[a,b,c,c]``, ``[a,a,b,c]``); each form gives the same three IDs.
+    """
+    return tuple(dict.fromkeys(int(x) for x in row if int(x) != -1))
 
 
 def _orient(ax: float, ay: float, bx: float, by: float, cx: float, cy: float, tol: float) -> int:
@@ -107,13 +108,28 @@ def is_self_intersecting_quad(quad_xy: np.ndarray, tol: float) -> tuple[bool, tu
 
 
 def signed_area_polygon(poly_xy: np.ndarray) -> float:
-    """Signed area of an (N, 2) polygon (CCW positive)."""
+    """Signed area of an (N, 2) polygon (CCW positive).
+
+    Measured from the first vertex, so the rounding error does not grow with
+    the distance to the coordinate origin (projected coordinates near 1e6).
+    """
     n = poly_xy.shape[0]
     if n < 3:
         return 0.0
-    x = poly_xy[:, 0]
-    y = poly_xy[:, 1]
-    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+    x = poly_xy[:, 0] - poly_xy[0, 0]
+    y = poly_xy[:, 1] - poly_xy[0, 1]
+    # The closing edge ends at the first vertex, now the origin: its term is 0.
+    return 0.5 * float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]))
+
+
+def is_convex_ccw(poly_xy: np.ndarray, tol: float) -> bool:
+    """True when no corner of a counter-clockwise polygon turns right by more
+    than ``tol`` (cross product), so the polygon lies left of all its edges."""
+    pts = poly_xy.tolist()
+    n = len(pts)
+    return all(
+        _orient(*pts[k - 1], *pts[k], *pts[(k + 1) % n], tol) >= 0 for k in range(n)
+    )
 
 
 def point_strictly_in_polygon(p: np.ndarray, poly_xy: np.ndarray, tol: float) -> bool:
@@ -159,6 +175,25 @@ def _point_on_segment(p: np.ndarray, a: np.ndarray, b: np.ndarray, tol: float) -
         return _points_close(p, a, tol)
     t = ((p[0] - a[0]) * dx[0] + (p[1] - a[1]) * dx[1]) / L2
     return -1e-12 <= t <= 1.0 + 1e-12
+
+
+def interior_point(poly_xy: np.ndarray) -> np.ndarray:
+    """A point strictly inside a simple triangle or quad of nonzero area.
+
+    A quad is cut along the diagonal whose two halves turn the same way as the
+    quad, and the centroid of the larger half is returned, so the point is
+    inside a concave quad too (its vertex average may not be).
+    """
+    if poly_xy.shape[0] != 4:
+        return poly_xy.mean(axis=0)
+    cuts = (((0, 1, 2), (0, 2, 3)), ((1, 2, 3), (1, 3, 0)))
+    halves = [
+        [(signed_area_polygon(poly_xy[list(t)]), t) for t in cut] for cut in cuts
+    ]
+    sign = 1.0 if signed_area_polygon(poly_xy) >= 0 else -1.0
+    best = max(halves, key=lambda cut: min(sign * a for a, _ in cut))
+    _, tri = max(best, key=lambda half: sign * half[0])
+    return poly_xy[list(tri)].mean(axis=0)
 
 
 def element_bboxes(poly_xy_per_elem: list[np.ndarray]) -> np.ndarray:
