@@ -9,12 +9,16 @@ from typing import Any
 
 import numpy as np
 
+from scipy.spatial import cKDTree
+
 from quadmesh.validation.broadphase import UniformGridIndex, all_pairs_naive
 from quadmesh.validation.predicates import (
     classify_element,
     effective_tol,
     element_bboxes,
     element_vertex_ids,
+    interior_point,
+    is_convex_ccw,
     is_self_intersecting_quad,
     point_strictly_in_polygon,
     segment_proper_cross,
@@ -51,6 +55,93 @@ def _resolve_layer_trigger(mesh: Any):
     return None
 
 
+def _ring_edges(verts: tuple[int, ...]) -> list[tuple[int, int]]:
+    """Undirected edges (low ID first) of a closed vertex ring."""
+    shifted = verts[1:] + verts[:1]
+    return [(min(a, b), max(a, b)) for a, b in zip(verts, shifted, strict=True)]
+
+
+def _edge_use_counts(elem_verts: list[tuple[int, ...]]) -> dict[tuple[int, int], int]:
+    """Number of elements on each undirected edge; 1 means a boundary edge."""
+    counts: dict[tuple[int, int], int] = {}
+    for verts in elem_verts:
+        for edge in _ring_edges(verts):
+            counts[edge] = counts.get(edge, 0) + 1
+    return counts
+
+
+def _same_side_pairs(
+    elem_verts: list[tuple[int, ...]], solid: dict[int, int]
+) -> dict[tuple[int, int], tuple[int, int]]:
+    """Element pairs that lie on the same side of an edge they share.
+
+    Walked counter-clockwise, an element has its interior left of each of its
+    edges. Two elements that walk one edge in the same direction therefore
+    overlap next to that edge. This catches duplicate elements and folded
+    neighbours, which have no crossing edges and no vertex strictly inside.
+
+    Args:
+        elem_verts: Distinct vertex IDs per element.
+        solid: Winding (+1 or -1) of each element that encloses area.
+
+    Returns:
+        ``(i, j)`` with ``i < j`` mapped to one shared directed edge.
+    """
+    walked: dict[tuple[int, int], list[int]] = {}
+    pairs: dict[tuple[int, int], tuple[int, int]] = {}
+    for elem_id, winding in solid.items():
+        ring = elem_verts[elem_id][::winding]
+        for edge in zip(ring, ring[1:] + ring[:1], strict=True):
+            for other in walked.setdefault(edge, []):
+                pairs.setdefault((min(other, elem_id), max(other, elem_id)), edge)
+            walked[edge].append(elem_id)
+    return pairs
+
+
+def _hanging_nodes(
+    elem_verts: list[tuple[int, ...]],
+    edge_use: dict[tuple[int, int], int],
+    points_xy: np.ndarray,
+    rel_tol: float = 1e-9,
+) -> list[Violation]:
+    """One HANGING_NODE per vertex in the open interior of a one-element edge.
+
+    Such an edge is not matched by the element on its other side, so the mesh
+    does not conform there. ``rel_tol`` is relative to the edge length.
+    """
+    owner = {
+        e: i for i, verts in enumerate(elem_verts) for e in _ring_edges(verts)
+        if edge_use[e] == 1
+    }
+    if not owner:
+        return []
+    ids = np.array(sorted({v for e in owner for v in e}), dtype=int)
+    tree = cKDTree(points_xy[ids])
+    out: list[Violation] = []
+    for (a, b), elem_id in owner.items():
+        pa, d = points_xy[a], points_xy[b] - points_xy[a]
+        length2 = float(d @ d)
+        if length2 == 0.0:
+            continue
+        for k in sorted(tree.query_ball_point(pa + 0.5 * d, 0.5 * length2 ** 0.5)):
+            v = int(ids[k])
+            if v in (a, b):
+                continue
+            r = points_xy[v] - pa
+            along = float(r @ d) / length2
+            off = abs(float(d[0] * r[1] - d[1] * r[0])) / length2
+            if off <= rel_tol and rel_tol < along < 1.0 - rel_tol:
+                out.append(
+                    Violation(
+                        category="HANGING_NODE",
+                        element_ids=(elem_id,),
+                        edge_ids=None,
+                        detail=f"vert {v} lies on edge ({a},{b}) of elem {elem_id}",
+                    )
+                )
+    return out
+
+
 def validate_mesh_elements(
     mesh: Any,
     *,
@@ -58,10 +149,13 @@ def validate_mesh_elements(
 ) -> MeshValidityReport:
     """Verify mesh element validity per spec 007.
 
+    An interior triangle is a triangle without a domain-boundary edge (an edge
+    used by exactly one element), as in ``AGENTS.md``. A hole or a lost
+    boundary vertex cannot be seen without the input mesh and is not reported.
+
     Args:
         mesh: A CHILmesh instance (or duck-typed equivalent: exposes
-            ``connectivity_list``, ``points``, ``n_elems``,
-            ``boundary_node_indices()``, ``layers``).
+            ``connectivity_list``, ``points``, ``n_elems``, ``layers``).
         tol: Override for the absolute geometric tolerance. If ``None``,
             uses ``1e-12 * bbox_diag`` floored at ``1e-15``.
 
@@ -121,18 +215,8 @@ def validate_mesh_elements(
             runtime_s=time.perf_counter() - t0,
         )
 
-    boundary_verts: set[int] = set()
-    try:
-        bv = mesh.boundary_node_indices()
-        boundary_verts = {int(x) for x in np.asarray(bv).flatten()}
-    except Exception as exc:  # pragma: no cover
-        notes.append(
-            InformationalNote(
-                "BOUNDARY_LOOKUP_FAILED",
-                (),
-                f"boundary_node_indices() raised {type(exc).__name__}: {exc}",
-            )
-        )
+    elem_verts = [element_vertex_ids(connectivity[e]) for e in range(n_elems)]
+    edge_use = _edge_use_counts(elem_verts)
 
     layers = getattr(mesh, "layers", None)
     layer0_elems: set[int] = set()
@@ -167,6 +251,8 @@ def validate_mesh_elements(
 
     elem_types: list[str] = []
     elem_polys_xy: list[np.ndarray] = []
+    # +1 or -1 (winding) for each element that encloses area without crossing itself.
+    solid: dict[int, int] = {}
     for elem_id in range(n_elems):
         row = connectivity[elem_id]
         kind = classify_element(row)
@@ -193,20 +279,18 @@ def validate_mesh_elements(
                 )
             )
 
-        verts = element_vertex_ids(row)
+        verts = elem_verts[elem_id]
         poly = points_xy[list(verts)]
         elem_polys_xy.append(poly)
 
-        if kind == "TRI":
-            if not boundary_verts.isdisjoint(verts):
-                pass
-            else:
+        if len(verts) == 3:
+            if all(edge_use[e] != 1 for e in _ring_edges(verts)):
                 violations.append(
                     Violation(
                         category="INTERIOR_TRIANGLE_FORBIDDEN",
                         element_ids=(elem_id,),
                         edge_ids=None,
-                        detail=f"verts={verts} none in boundary_node_indices",
+                        detail=f"verts={verts} has no domain-boundary edge",
                     )
                 )
             if layer0_elems and elem_id not in layer0_elems:
@@ -219,7 +303,8 @@ def validate_mesh_elements(
                     )
                 )
 
-        if kind in ("QUAD", "DEGENERATE_QUAD_DUPLICATE_VERTEX") and poly.shape[0] == 4:
+        bowtie = False
+        if poly.shape[0] == 4:
             bowtie, edge_pair = is_self_intersecting_quad(poly, tol_eff)
             if bowtie:
                 violations.append(
@@ -243,42 +328,56 @@ def validate_mesh_elements(
                     detail=f"signed_area={area:.6g}",
                 )
             )
+        elif not bowtie:
+            solid[elem_id] = 1 if area > 0 else -1
+            if area < 0:
+                violations.append(
+                    Violation(
+                        category="INVERTED_ELEMENT",
+                        element_ids=(elem_id,),
+                        edge_ids=None,
+                        detail=f"verts={verts} signed_area={area:.6g}",
+                    )
+                )
 
-    edge_to_elems: dict[frozenset[int], list[int]] = {}
-    for elem_id in range(n_elems):
-        verts = element_vertex_ids(connectivity[elem_id])
-        if not verts:
-            continue
-        n = len(verts)
-        for i in range(n):
-            key = frozenset({verts[i], verts[(i + 1) % n]})
-            if len(key) < 2:
-                continue
-            edge_to_elems.setdefault(key, []).append(elem_id)
+    same_side = _same_side_pairs(elem_verts, solid)
+    for (i, j), (a_id, b_id) in sorted(same_side.items()):
+        violations.append(
+            Violation(
+                category="INTERIOR_OVERLAP",
+                element_ids=(i, j),
+                edge_ids=None,
+                detail=f"elems {i} and {j} lie on the same side of edge ({a_id},{b_id})",
+            )
+        )
+    violations.extend(_hanging_nodes(elem_verts, edge_use, points_xy))
 
-    edge_shared_pairs: set[tuple[int, int]] = set()
-    for elems in edge_to_elems.values():
-        if len(elems) < 2:
-            continue
-        for i in range(len(elems)):
-            for j in range(i + 1, len(elems)):
-                a, b = elems[i], elems[j]
-                edge_shared_pairs.add((a, b) if a < b else (b, a))
+    inner_pt = {e: interior_point(elem_polys_xy[e]) for e in solid}
+    convex_edges = {
+        e: frozenset(_ring_edges(elem_verts[e]))
+        for e, winding in solid.items()
+        if is_convex_ccw(elem_polys_xy[e][::winding], tol_eff)
+    }
 
     bboxes = element_bboxes(elem_polys_xy)
     if n_elems <= _NAIVE_PAIR_THRESHOLD:
         pair_iter = all_pairs_naive(n_elems, bboxes)
     else:
-        pair_iter = UniformGridIndex(bboxes, n_elems).candidate_pairs()
+        pair_iter = iter(sorted(UniformGridIndex(bboxes, n_elems).candidate_pairs()))
 
     for i, j in pair_iter:
-        if (i, j) in edge_shared_pairs:
+        if (i, j) in same_side:
+            continue
+        if "UNSUPPORTED_ELEMENT_ARITY" in (elem_types[i], elem_types[j]):
+            continue  # no polygon to test; reported above
+        # Convex elements on opposite sides of a shared edge cannot overlap.
+        if not convex_edges.get(i, frozenset()).isdisjoint(convex_edges.get(j, ())):
             continue
         poly_i = elem_polys_xy[i]
         poly_j = elem_polys_xy[j]
 
-        verts_i = element_vertex_ids(connectivity[i])
-        verts_j = element_vertex_ids(connectivity[j])
+        verts_i = elem_verts[i]
+        verts_j = elem_verts[j]
         shared_verts = set(verts_i) & set(verts_j)
 
         crossed = False
@@ -339,7 +438,22 @@ def validate_mesh_elements(
                                 detail=f"vert {verts_j[kj]} of elem {j} lies inside elem {i}",
                             )
                         )
+                        interior_hit = True
                         break
+            # Stacked elements with coincident vertices have no crossing and no
+            # vertex strictly inside; a point from the middle of one still is.
+            if not interior_hit and i in solid and j in solid:
+                if point_strictly_in_polygon(
+                    inner_pt[i], poly_j, tol_eff
+                ) or point_strictly_in_polygon(inner_pt[j], poly_i, tol_eff):
+                    violations.append(
+                        Violation(
+                            category="INTERIOR_OVERLAP",
+                            element_ids=(i, j),
+                            edge_ids=None,
+                            detail=f"elems {i} and {j} cover the same area",
+                        )
+                    )
 
     runtime_s = time.perf_counter() - t0
     ok = not any(_is_failure(v.category) for v in violations)
@@ -361,6 +475,8 @@ def _is_failure(category: str) -> bool:
         "SELF_INTERSECTING_QUAD",
         "INTERIOR_OVERLAP",
         "EDGE_CROSSING",
+        "INVERTED_ELEMENT",
+        "HANGING_NODE",
     }
 
 
