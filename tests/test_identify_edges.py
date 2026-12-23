@@ -152,10 +152,10 @@ def _random_tri_mesh(seed):
 
 def _scan_for_boundary_edge(b_edges, b_e2v, u, v):
     """Reference: scan every boundary edge for each lookup."""
-    for eid, (a, b) in zip(b_edges, b_e2v):
+    for eid, (a, b) in zip(b_edges, b_e2v, strict=True):
         if {a, b} == {u, v}:
             return int(eid)
-    for eid, (a, b) in zip(b_edges, b_e2v):
+    for eid, (a, b) in zip(b_edges, b_e2v, strict=True):
         if u in (a, b):
             return int(eid)
     return -1
