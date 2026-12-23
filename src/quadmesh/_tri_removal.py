@@ -24,7 +24,8 @@ Every departure from MATLAB is listed in docs/MAPPING.md. The module-level
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+from itertools import combinations
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -127,6 +128,14 @@ class WorkingMesh:
     def quads_with(self, v: int) -> Set[int]:
         """Indices of quads that reference vertex ``v``."""
         return self._v2q.get(int(v), set())
+
+    def set_quad(self, qi: int, quad) -> None:
+        """Replace all four vertices of quad ``qi`` and keep the index current."""
+        for v in self.quads[qi].tolist():
+            self._v2q.get(int(v), set()).discard(qi)
+        self.quads[qi] = np.asarray(quad, dtype=int).ravel()
+        for v in self.quads[qi].tolist():
+            self._v2q.setdefault(int(v), set()).add(qi)
 
     def replace_vertex_in_quad(self, qi: int, old: int, new: int) -> None:
         """Rewrite ``old`` -> ``new`` in quad ``qi`` and keep the index current."""
@@ -546,11 +555,16 @@ class SweepContext:
         self.insert_failed: List[int] = []
         self.layer_idx = nl - 1
         self.dirty = False
-        # #133 valence-4 fan (opt-in). fan_forbid holds row pairs inside one
-        # fan that the matcher must not merge; fan_nodes the inserted nodes.
+        # #133 valence-4 fan (opt-in). fan_tris maps each fan node to its live
+        # triangles. fan_rows is their union, fan_forbid the row pairs inside
+        # one fan (they must not merge), and unroutable the rows of the current
+        # layer that have no ring contact (they must be paired). fan_nodes lists
+        # every inserted node, undone fans included.
         self.fan_valence4 = bool(fan_valence4)
+        self.fan_tris: Dict[int, Set[int]] = {}
         self.fan_forbid: Set[frozenset] = set()
         self.fan_rows: Set[int] = set()
+        self.unroutable: Set[int] = set()
         self.fan_nodes: List[int] = []
         self.fan_records: List[dict] = []
         self.fan_undone: List[int] = []
@@ -930,6 +944,8 @@ class SweepContext:
         ``mid + t (mid(z, w) - mid)``; the plan with the best worst corner
         sine above ``MIN_SINE`` wins. Returns ``(pm, V, p1, p2)`` or None."""
         L = self.layer_idx
+        if U in self.fan_rows:
+            return None
         z = [v for v in self.tri_row(U) if v not in (a, b)][0]
         pa, pb, pc, pz = self.xy(a), self.xy(b), self.xy(c), self.xy(z)
         mid = 0.5 * (pa + pb)
@@ -940,8 +956,8 @@ class SweepContext:
             cands = [r for r in (self.v2t.get(x, set()) & self.v2t.get(y, set()))
                      if r != U and self.live(r)
                      and self.elem_layer.get(r, (None,))[0] == L - 1]
-            if len(cands) != 1:
-                continue
+            if len(cands) != 1 or cands[0] in self.fan_rows:
+                continue  # re-cutting another fan would change its valence
             V = cands[0]
             w = [v for v in self.tri_row(V) if v not in (x, y)][0]
             if self.work.quads_with(w) or any(
@@ -971,12 +987,42 @@ class SweepContext:
                     best = (worst, pm, V, p1, p2)
         return None if best is None else best[1:]
 
+    def _merge_quad(self, tri: List[int], other: List[int]) -> Tuple[List[int], float]:
+        """CCW quad made of two triangles that share an edge, and the sine of
+        its worst corner (-1 when they do not share exactly one edge)."""
+        for i in range(3):
+            x, y, o = tri[i], tri[(i + 1) % 3], tri[(i + 2) % 3]
+            d = [v for v in other if v not in (x, y)]
+            if x in other and y in other and len(d) == 1 and d[0] != o:
+                q = self._ccw([o, x, d[0], y])
+                return q, float(_corner_sines(self.poly(q)).min())
+        return [], -1.0
+
+    def _pair_ok(self, f: int, g: int) -> bool:
+        """Rows ``f`` and ``g`` merge into a quad whose worst corner sine is
+        above ``MIN_SINE``."""
+        return self._merge_quad(self.tri_row(f), self.tri_row(g))[1] > self.MIN_SINE
+
+    def _edge_neighbours(self, r: int) -> List[int]:
+        """Free live triangles that share an edge with triangle row ``r``."""
+        t = self.tri_row(r)
+        out = []
+        for i in range(3):
+            for g in sorted(self.v2t.get(t[i], set()) & self.v2t.get(t[(i + 1) % 3], set())):
+                if g != r and self.live(g) and g not in self.consumed:
+                    out.append(g)
+        return out
+
     def _fan4_has_partner(self, pm: np.ndarray, x: int, y: int, skip) -> bool:
         """Fan tri ``(m, x, y)`` has a live outward neighbour across
         ``(x, y)`` that merges into a quad with worst corner sine above
-        ``MIN_SINE``."""
+        ``MIN_SINE``. A triangle of the layer being swept does not count: it is
+        routed before the fan's layer is paired, and closing it across
+        ``(x, y)`` would split the fan tri and change the valence of ``m``."""
+        L = self.layer_idx
         for t in self.v2t.get(x, set()) & self.v2t.get(y, set()):
-            if t in skip or not self.live(t) or t in self.consumed:
+            if (t in skip or not self.live(t) or t in self.consumed
+                    or self.elem_layer.get(t, (L,))[0] >= L):
                 continue
             d = [v for v in self.tri_row(t) if v not in (x, y)][0]
             q = np.array([pm, self.xy(x), self.xy(d), self.xy(y)])
@@ -999,79 +1045,48 @@ class SweepContext:
             st["fallback"] = st.get("fallback", 0) + 1
             return False
         pm, V, p1, p2 = plan
-        rec = dict(a=a, b=b, c=c, U=U, V=V, U_row=self.tri_row(U), V_row=self.tri_row(V))
-        sign = np.sign(_signed_area(self.poly(self.tri_row(U))))
+        rec = dict(a=a, b=b, c=c, U_row=self.tri_row(U), V_row=self.tri_row(V))
+        ccw = _signed_area(self.poly(self.tri_row(U))) > 0
         m = self.work.add_point(np.append(pm, 0.0))
         self.work.add_quad(np.array([a, m, b, c], dtype=int))
         self.retire_tri(r)
 
-        def oriented(t):
-            q = np.array([pm if v == m else self.xy(v) for v in t])
-            return list(t) if np.sign(_signed_area(q)) == sign else list(t)[::-1]
+        def oriented(t: List[int]) -> List[int]:
+            """``t`` in the orientation that ``U`` had."""
+            return t if (_signed_area(self.poly(t)) > 0) == ccw else t[::-1]
 
-        fan = [oriented((m, b, p1)), oriented((m, p1, p2)), oriented((m, p2, a))]
-        for row in (U, V):
-            for v in self.tri_row(row):
-                self.v2t.get(v, set()).discard(row)
-        self._set_row(U, fan[0])
-        self._set_row(V, fan[1])
-        cl = self.domain.connectivity_list
-        add = np.zeros((1, cl.shape[1]), dtype=cl.dtype)
-        add[0, :3] = fan[2]
-        if cl.shape[1] > 3:
-            add[0, 3:] = fan[2][-1]
-        nid = cl.shape[0]
-        self.domain.connectivity_list = np.vstack([cl, add])
-        for row, t in ((U, fan[0]), (V, fan[1]), (nid, fan[2])):
-            for v in t:
-                self.v2t.setdefault(int(v), set()).add(row)
+        self._write_tri(U, oriented([m, b, p1]))
+        self._write_tri(V, oriented([m, p1, p2]))
+        nid = self._append_tri(oriented([m, p2, a]))
         li, kind = self.elem_layer[U]
-        self.elem_layer[nid] = (li, kind)
-        self.layers[kind][li] = np.append(self.layers[kind][li], nid)
-        for key in ("IV", "OV"):
-            arr = self.layers[key][li]
-            if a in arr and b in arr:
-                self.layers[key][li] = np.append(arr, m)
-        self.fan_forbid.update({frozenset((U, V)), frozenset((V, nid)), frozenset((U, nid))})
-        self.fan_rows.update((U, V, nid))
-        self.fan_nodes.append(int(m))
-        rec.update(m=int(m), nid=nid,
-                   fan_tris={x: frozenset(self.tri_row(x)) for x in (U, V, nid)})
+        self._set_kind(nid, li, kind)
+        self._ring_vertex_lists(m)
+        self.fan_tris[m] = set()
+        self._retrack_fans([m])
+        self.fan_nodes.append(m)
+        rec.update(m=m, tris={frozenset(self.tri_row(x)) for x in (U, V, nid)})
         self.fan_records.append(rec)
         self.dirty = True
         st["fan"] = st.get("fan", 0) + 1
         return True
 
-    def _fan4_merge(self, r: int) -> bool:
-        """Closing step (a): a stranded fan tri that stock routing cannot
-        close merges with any live neighbour into a quad whose worst corner
-        sine exceeds ``MIN_SINE``."""
-        tri = self.tri_row(r)
-        best = None
-        for i in range(3):
-            a, b, c = tri[i], tri[(i + 1) % 3], tri[(i + 2) % 3]
-            for t in sorted(self.v2t.get(a, set()) & self.v2t.get(b, set())):
-                if t == r or not self.live(t) or t in self.consumed:
-                    continue
-                d = [v for v in self.tri_row(t) if v not in (a, b)][0]
-                q = [a, d, b, c]
-                pts = self.poly(q)
-                if _signed_area(pts) < 0:
-                    q, pts = q[::-1], pts[::-1]
-                s = float(_corner_sines(pts).min())
-                if s > self.MIN_SINE and (best is None or s > best[0]):
-                    best = (s, q, t)
-        if best is None:
-            self.fan_stats["merge_fail"] = self.fan_stats.get("merge_fail", 0) + 1
-            return False
-        _, q, t = best
-        self.work.add_quad(np.array(q, dtype=int))
-        self.retire_tri(r)
-        self.retire_tri(t)
-        self.consumed.add(t)
-        self.dirty = True
-        self.fan_stats["merge"] = self.fan_stats.get("merge", 0) + 1
-        return True
+    def _retrack_fans(self, nodes: Iterable[int]) -> None:
+        """Look up the live triangles of the given fan nodes again and rebuild
+        their entries in ``fan_rows`` and ``fan_forbid``. A fan is known by its
+        node, not by row ids: a vertex split rewrites the rows of a whole
+        sector (``_apply_vertex_split``), after which the old ids can name
+        triangles outside the fan and two triangles of one fan could merge."""
+        nodes = list(nodes)
+        for m in nodes:
+            old = self.fan_tris[m]
+            self.fan_rows -= old
+            self.fan_forbid -= {frozenset(p) for p in combinations(old, 2)}
+        for m in nodes:
+            new = {t for t in self.v2t.get(m, ())
+                   if self.live(t) and t not in self.consumed}
+            self.fan_tris[m] = new
+            self.fan_rows |= new
+            self.fan_forbid |= {frozenset(p) for p in combinations(new, 2)}
 
     def _set_xy(self, v: int, p: np.ndarray) -> None:
         if v < self.domain.points.shape[0]:
@@ -1080,105 +1095,83 @@ class SweepContext:
             self.work.get_extra_point(v)[:2] = p
 
     def _fan_intact(self, rec: dict) -> bool:
-        """All three fan rows are live, not consumed, and still hold the
-        triangles the fan made. A vertex split rewrites rows in place
-        (``_write_tri``), so liveness alone does not show the fan is intact."""
-        return all(self.live(x) and x not in self.consumed
-                   and frozenset(self.tri_row(x)) == t
-                   for x, t in rec["fan_tris"].items())
+        """The three triangles the fan made are still there and still free. A
+        vertex split next to the fan can have re-cut one of them."""
+        rows = self.fan_tris.get(rec["m"], set())
+        return (not any(x in self.consumed for x in rows)
+                and {frozenset(self.tri_row(x)) for x in rows} == rec["tris"])
 
-    def _fan4_undo(self, r: int) -> bool:
-        """Closing step (b): restore ``U`` and ``V`` of the fan that holds
-        ``r``, drop the third fan row, put ``m`` back on ``(a, b)`` at the
-        stock bisect point and split ``U`` there (stock ``bisect``). Only
-        when all three fan rows are still live triangles."""
-        for k, rec in enumerate(self.fan_records):
-            rows = (rec["U"], rec["V"], rec["nid"])
-            if r not in rows or k in self.fan_undone:
-                continue
-            if not self._fan_intact(rec):
-                self.fan_stats["undo_blocked"] = self.fan_stats.get("undo_blocked", 0) + 1
-                return False
-            a, b, c, m, U, V = rec["a"], rec["b"], rec["c"], rec["m"], rec["U"], rec["V"]
-            for x in rows:
-                for v in self.tri_row(x):
-                    self.v2t.get(v, set()).discard(x)
-            self.domain.connectivity_list[rec["nid"], :] = 0
-            self.consumed.add(rec["nid"])
-            for x, row in ((U, rec["U_row"]), (V, rec["V_row"])):
-                self._set_row(x, row)
-                for v in row:
-                    self.v2t.setdefault(int(v), set()).add(x)
-            got = self._bisect_point(a, b, c, U)
-            pm = 0.5 * (self.xy(a) + self.xy(b)) if got is None else got[0]
-            self._set_xy(m, pm)
-            self.split_ring_edge(a, b, m, U)
-            self.fan_rows.difference_update(rows)
-            self.fan_undone.append(k)
-            self.dirty = True
-            self.fan_stats["undo"] = self.fan_stats.get("undo", 0) + 1
-            return True
-        return False
+    def _fan4_undo(self, k: int) -> bool:
+        """Take fan ``k`` back: restore ``U`` and ``V``, drop the third fan
+        row, put ``m`` back on ``(a, b)`` at the stock bisect point and split
+        ``U`` there (stock ``bisect``). Only while the fan is intact."""
+        rec = self.fan_records[k]
+        if not self._fan_intact(rec):
+            self.fan_stats["undo_blocked"] = self.fan_stats.get("undo_blocked", 0) + 1
+            return False
+        a, b, c, m = rec["a"], rec["b"], rec["c"], rec["m"]
+        U, V, drop = sorted(self.fan_tris[m])
+        li, kind = self.elem_layer.pop(drop)
+        self._list_drop(kind, li, [drop])
+        self.retire_tri(drop)
+        self.consumed.add(drop)
+        self._write_tri(U, rec["U_row"])
+        self._write_tri(V, rec["V_row"])
+        self._retrack_fans([m])  # no triangle holds m now: drops rows and pairs
+        del self.fan_tris[m]
+        got = self._bisect_point(a, b, c, U)
+        pm = 0.5 * (self.xy(a) + self.xy(b)) if got is None else got[0]
+        self._set_xy(m, pm)
+        self.split_ring_edge(a, b, m, U)
+        self.fan_undone.append(k)
+        self.fan_stats["undo"] = self.fan_stats.get("undo", 0) + 1
+        return True
 
     def fan_prune(self, layer_rows: Set[int], fold_pairs: Set[frozenset]) -> bool:
-        """Closing step (b) before pairing: undo every fan in this layer whose
-        tri has no ring edge and no live partner that is allowed (not a fan
-        pair, not a fold-seam pair) and merges into a quad with worst corner
-        sine above ``MIN_SINE``. Returns True if any fan was undone."""
+        """Prepare the pairing of this layer in fan mode. Returns True if a
+        fan was undone (the caller must identify the layer again).
+
+        1. Undo every fan in this layer with a triangle that has no ring edge
+           and no allowed partner (not a fan pair, not a fold-seam pair, merged
+           quad convex).
+        2. Add to ``fan_forbid`` the pairs of this layer that must not merge:
+           fold-seam pairs and pairs whose quad is not convex.
+        3. List the rows with no ring contact in ``unroutable``. Routing closes
+           a triangle on its outer ring, so such a row must find a partner;
+           ``fan_strands`` and the matcher keep its last one free."""
         any_undone = False
         for k, rec in enumerate(self.fan_records):
-            rows = (rec["U"], rec["V"], rec["nid"])
-            if k in self.fan_undone or not all(x in layer_rows for x in rows):
+            rows = self.fan_tris.get(rec["m"], set())
+            if not rows or not rows <= layer_rows:
                 continue
-            if not self._fan_intact(rec):
-                continue
-            for f in rows:
+            for f in sorted(rows):
                 t = self.tri_row(f)
                 if any(self.is_ring_edge(t[i], t[(i + 1) % 3]) for i in range(3)):
                     continue
-                ok = False
-                for i in range(3):
-                    x, y = t[i], t[(i + 1) % 3]
-                    o = t[(i + 2) % 3]
-                    for g in self.v2t.get(x, set()) & self.v2t.get(y, set()):
-                        if (g == f or g not in layer_rows or not self.live(g)
-                                or g in self.consumed
-                                or frozenset((f, g)) in self.fan_forbid
-                                or frozenset((f, g)) in fold_pairs):
-                            continue
-                        d = [v for v in self.tri_row(g) if v not in (x, y)][0]
-                        q = self.poly([o, x, d, y])
-                        if _signed_area(q) < 0:
-                            q = q[::-1]
-                        if float(_corner_sines(q).min()) > self.MIN_SINE:
-                            ok = True
-                            break
-                    if ok:
-                        break
-                if not ok:
-                    if self._fan4_undo(f):
-                        any_undone = True
+                if not any(g in layer_rows and frozenset((f, g)) not in self.fan_forbid
+                           and frozenset((f, g)) not in fold_pairs and self._pair_ok(f, g)
+                           for g in self._edge_neighbours(f)):
+                    any_undone = self._fan4_undo(k) or any_undone
                     break
+        rows = {int(g) for key in ("OE", "IE") for g in self.layers[key][self.layer_idx]}
+        rows = {g for g in rows if self.live(g) and g not in self.consumed}
+        self.fan_forbid |= fold_pairs
+        for f in rows:
+            self.fan_forbid |= {frozenset((f, g)) for g in self._edge_neighbours(f)
+                                if g > f and g in rows and not self._pair_ok(f, g)}
+        self.unroutable = {g for g in rows
+                           if not any(self.is_ring_vert(v) for v in self.tri_row(g))}
         return any_undone
 
     def fan_strands(self, ga: int, gb: int) -> bool:
         """Merging rows ``ga`` and ``gb`` would take the last live partner of
-        another free fan tri (strand mask for merges outside the matcher)."""
+        another free fan tri or unroutable tri (strand mask for merges outside
+        the matcher)."""
         pair = {ga, gb}
-        near = set()
-        for g in pair:
-            for v in self.tri_row(g):
-                near |= self.v2t.get(v, set()) & self.fan_rows
-        for f in near - pair:
-            if not self.live(f) or f in self.consumed:
-                continue
-            t = self.tri_row(f)
-            part = set()
-            for i in range(3):
-                for x in self.v2t.get(t[i], set()) & self.v2t.get(t[(i + 1) % 3], set()):
-                    if (x != f and self.live(x) and x not in self.consumed
-                            and frozenset((f, x)) not in self.fan_forbid):
-                        part.add(x)
+        near = {f for g in pair for f in self._edge_neighbours(g)} - pair
+        for f in near & (self.fan_rows | self.unroutable):
+            part = {x for x in self._edge_neighbours(f)
+                    if frozenset((f, x)) not in self.fan_forbid}
             if part and part <= pair:
                 return True
         return False
@@ -1186,24 +1179,112 @@ class SweepContext:
     def fan_matcher_rules(self, glob: np.ndarray, layer_conn: np.ndarray) -> dict:
         """Keyword arguments for ``match_layer_heuristic`` that carry the
         fan rules (forbid, strand masking, route first) for this layer."""
-        from chilmesh import quad_from_tri_pair
-        from .tri2quad import _quad_is_degenerate
-        pts = self.domain.points
+        return dict(forbid_pairs=set(self.fan_forbid),
+                    fan_rows=self.fan_rows | self.unroutable,
+                    pair_ok=lambda x, y: self._pair_ok(int(glob[x]), int(glob[y])))
 
-        def pair_ok(x: int, y: int) -> bool:
-            try:
-                q = quad_from_tri_pair(pts, layer_conn[x, :3].astype(int),
-                                       layer_conn[y, :3].astype(int))
-                pq = np.asarray(pts)[np.asarray(q, int), :2]
-                if _signed_area(pq) < 0:
-                    pq = pq[::-1]
-                return (not bool(_quad_is_degenerate(pts, q))
-                        and float(_corner_sines(pq).min()) > self.MIN_SINE)
-            except (ValueError, IndexError):
-                return False
+    # -- closing a stranded triangle by moving it (fan mode) --------------------
 
-        return dict(forbid_pairs=set(self.fan_forbid), fan_rows=set(self.fan_rows),
-                    pair_ok=pair_ok)
+    REMATCH_DEPTH = 12
+
+    def _rematch_steps(self, r: int, tri: List[int], used: Set[int], floor: float):
+        """Ways to pair CCW triangle ``tri`` across one of its edges.
+
+        Yields ``(worst, quad, qi, rest)``. With ``qi`` None the partner is the
+        free row ``rest`` of this layer. Otherwise ``tri`` takes a corner
+        triangle of quad ``qi``: ``quad`` replaces it and the triangle ``rest``
+        is left over. Every new element is convex with corner sines above
+        ``floor``. Fan nodes keep their valence: the two corners whose element
+        count changes must not be fan nodes, and a quad on the ring next to a
+        fan stays as it is."""
+        fan = self.fan_tris
+        for i in range(3):
+            x, y, o = tri[i], tri[(i + 1) % 3], tri[(i + 2) % 3]
+            for kind, e in self.elems_on_edge(x, y):
+                if kind == "t":
+                    if (e == r or e in self.consumed
+                            or self.elem_layer.get(e, (-1,))[0] != self.layer_idx
+                            or any(v in fan for v in set(tri) & set(self.tri_row(e)))):
+                        continue
+                    quad, worst = self._merge_quad(tri, self.tri_row(e))
+                    if worst > floor:
+                        yield worst, quad, None, e
+                    continue
+                Q = self._ccw(self.elem_verts(("q", e)))
+                k = Q.index(y)
+                if (e in used or Q[(k + 1) % 4] != x
+                        or any(v in fan and self.is_ring_vert(v) for v in Q)):
+                    continue
+                q2, q3 = Q[(k + 2) % 4], Q[(k + 3) % 4]
+                for loses, gains, rest in ((y, q3, [x, q2, q3]), (x, q2, [y, q2, q3])):
+                    if loses in fan or gains in fan or o in rest:
+                        continue
+                    quad = [x, gains, y, o]
+                    worst = min(float(_corner_sines(self.poly(quad)).min()),
+                                float(_corner_sines(self.poly(rest)).min()))
+                    if (worst > floor and _signed_area(self.poly(quad)) > 0.0
+                            and _signed_area(self.poly(rest)) > 0.0):
+                        yield worst, quad, e, rest
+
+    def _close_by_rematch(self, r: int, floor: float) -> bool:
+        """Close row ``r`` when it has no partner and routing cannot close it.
+
+        ``r`` takes a corner triangle from a neighbour quad. The triangle left
+        over pairs with a free triangle, is routed on the ring, or takes a
+        corner triangle from the next quad in the same way: the unpaired
+        triangle walks through the mesh until it can be closed. The shortest
+        walk wins, then the best worst corner. Nothing changes when no walk of
+        at most ``REMATCH_DEPTH`` steps works."""
+        st = self.fan_stats
+        start = self.tri_row(r)
+        states = [(1.0, self._ccw(start), [])]
+        seen = {frozenset(start)}
+        for _ in range(self.REMATCH_DEPTH):
+            ends, nxt = [], []
+            for worst, tri, path in states:
+                for w, quad, qi, rest in self._rematch_steps(
+                        r, tri, {p[0] for p in path}, floor):
+                    step = (min(worst, w), rest, path + [(qi, quad)])
+                    if qi is None:
+                        ends.append(step)
+                    elif frozenset(rest) not in seen:
+                        seen.add(frozenset(rest))
+                        nxt.append(step)
+                        if any(self.is_ring_vert(v) for v in rest):
+                            ends.append(step)
+            for _, rest, path in sorted(ends, key=lambda e: -e[0]):
+                if self._apply_rematch(r, rest, path):
+                    st["rematch"] = st.get("rematch", 0) + 1
+                    return True
+            states = nxt
+        st["rematch_fail"] = st.get("rematch_fail", 0) + 1
+        return False
+
+    def _apply_rematch(self, r: int, rest, path) -> bool:
+        """Apply one walk of ``_close_by_rematch``; put every quad and row
+        ``r`` back and return False when the last triangle cannot be routed."""
+        if path[-1][0] is None:  # ``rest`` is a free row: pair with it
+            for qi, quad in path[:-1]:
+                self.work.set_quad(qi, quad)
+            self.work.add_quad(np.array(path[-1][1], dtype=int))
+            self.retire_tri(r)
+            self.retire_tri(rest)
+            self.consumed.add(rest)
+            self.dirty = True
+            return True
+        row = self.tri_row(r)
+        saved = [(qi, self.work.quads[qi].copy()) for qi, _ in path]
+        for qi, quad in path:
+            self.work.set_quad(qi, quad)
+        self._write_tri(r, rest)
+        a, b, c = rest
+        sides = ((a, b, c), (b, c, a), (c, a, b))
+        if self._route_gated(r, sides, [s for s in sides if self.is_ring_edge(s[0], s[1])]):
+            return True
+        for qi, quad in saved:
+            self.work.set_quad(qi, quad)
+        self._write_tri(r, row)
+        return False
 
     def _fan(self, r: int, b: int, start: int) -> Optional[Tuple[int, List[Tuple[str, int]]]]:
         """Walk the elements around ``b`` from triangle ``r`` across edge
@@ -1273,6 +1354,8 @@ class SweepContext:
         vertex ``w`` with valid triangles is a candidate. ``b`` is not moved,
         and the split fraction is chosen by quality (see MAPPING.md)."""
         plans: List[dict] = []
+        if b in self.fan_tris:
+            return plans  # a split at a fan node would change its valence (#133)
         N = self._NEW
         for side, start in (("A", p), ("B", q)):
             fan = self._fan(r, b, start)
@@ -1306,6 +1389,8 @@ class SweepContext:
                 else:
                     ov = set(int(v) for v in self.layers["OV"][s_li].tolist())
                 for sw in range(1, k + 1):
+                    if w[sw] in self.fan_tris:
+                        continue  # the bridge would add a triangle at a fan node
                     new = ([[N, w[j], w[j + 1]] for j in range(sw)]
                            + [[w[j], w[j + 1], b] for j in range(sw, k)]
                            + [[N, w[sw], b]])
@@ -1441,6 +1526,9 @@ class SweepContext:
                 kind = "OE" if sum(v in nbv for v in tri) == 1 else "IE"
                 self._set_kind(t, li, kind)
             self._ring_vertex_lists(n)
+            # The rows of the sector were rewritten in place: a fan triangle can
+            # now be another row (#133).
+            self._retrack_fans([v for v in sector[1] if v in self.fan_tris])
         self.dirty = True
 
     def vertex_split(self, r: int, b: int, p: int, q: int) -> bool:
@@ -1524,6 +1612,8 @@ class SweepContext:
         pi on the boundary for ``n``, the old total for ``b``), so nothing
         folds over."""
         plans: List[dict] = []
+        if b in self.fan_tris:
+            return plans  # a split at a fan node would change its valence (#133)
         N = self._NEW
         st = self.insert_stats
         fans = {"A": self._fan(r, b, p), "B": self._fan(r, b, q)}
@@ -1566,6 +1656,8 @@ class SweepContext:
                 ov = (self.dom_bdy_verts if s_li == 0 else
                       set(int(v) for v in self.layers["OV"][s_li].tolist()))
                 for sw in range(1, k + 1):
+                    if w[sw] in self.fan_tris:
+                        continue  # the bridge would add a triangle at a fan node
                     new = ([[N, w[j], w[j + 1]] for j in range(sw)]
                            + [[w[j], w[j + 1], b] for j in range(sw, k)]
                            + [[N, w[sw], b]])
@@ -1710,8 +1802,28 @@ class SweepContext:
         ring = [s for s in sides if self.is_ring_edge(s[0], s[1])]
         if self.layer_idx == 0 and len(ring) >= 2 and refuse_boundary_merge:
             return False  # #98 option A: leave as a boundary triangle
+        if self._route_gated(r, sides, ring):
+            return True
+        if self.fan_valence4 and self._close_by_rematch(r, self.MIN_SINE):
+            return True
+        plan = self._pick([p for p in (self._bisect_plan(r, x, y, z, flat_ok=True)
+                                       for x, y, z in ring) if p is not None])
+        if plan is not None:
+            self._apply_bisect(plan)
+            return True
+        if self.fan_valence4 and self._close_by_rematch(r, 0.0):
+            return True
+        if self.close_by_insertion(r):
+            return True
+        return None
+
+    def _route_gated(self, r: int, sides, ring) -> bool:
+        """The routing steps that keep every corner above ``MIN_SINE``: the
+        best of all bisections and vertex splits, else the best vertex split.
+        ``sides`` are the three rotations of the CCW triangle, ``ring`` the
+        ones whose first edge is a ring edge."""
         # Port tie-break: longest ring edge first (MATLAB takes the first one).
-        ring.sort(key=lambda s: -float(np.hypot(*(self.xy(s[0]) - self.xy(s[1])))))
+        ring = sorted(ring, key=lambda s: -float(np.hypot(*(self.xy(s[0]) - self.xy(s[1])))))
         # Valence ruling: a bisection and every vertex split of this
         # triangle compete in one pool (MATLAB tries bisection first).
         plans = [p for p in (self._bisect_plan(r, x, y, z) for x, y, z in ring)
@@ -1734,22 +1846,10 @@ class SweepContext:
             if self.is_ring_vert(x):
                 plans += self._vertex_split_plans(r, x, y, z)
         plan = self._pick(plans)
-        if plan is not None:
-            self._apply_vertex_split(plan)
-            return True
-        plan = self._pick([p for p in (self._bisect_plan(r, x, y, z, flat_ok=True)
-                                       for x, y, z in ring) if p is not None])
-        if plan is not None:
-            self._apply_bisect(plan)
-            return True
-        if self.fan_valence4 and r in self.fan_rows:
-            if self._fan4_merge(r):
-                return True
-            if self._fan4_undo(r):
-                return self.route(r, refuse_boundary_merge)  # stock, on restored row
-        if self.close_by_insertion(r):
-            return True
-        return None
+        if plan is None:
+            return False
+        self._apply_vertex_split(plan)
+        return True
 
 
 def route_leftover_tri(
