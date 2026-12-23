@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -10,17 +11,89 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
-from .pipeline import run_pipeline
+from .depth import interpolate_depth
+from .pipeline import InteriorTriangleError, run_pipeline
 from .share_hint import maybe_log_share_hint
 from .quality_report import compute_quality_stats, format_quality_report
 
 
+def _is_number_row(line: str) -> bool:
+    """True when every comma-separated field of ``line`` is a number."""
+    try:
+        [float(field) for field in line.split(",")]
+    except ValueError:
+        return False
+    return True
+
+
 def _load_polygon(path: Path) -> np.ndarray:
     """Load CSV of XY points. Two columns (x, y). Header row optional."""
-    data = np.loadtxt(path, delimiter=",", skiprows=0, ndmin=2)
+    text = path.read_text(encoding="utf-8-sig")
+    lines = [ln.split("#")[0] for ln in text.splitlines()]
+    lines = [ln for ln in lines if ln.strip()]
+    if lines and not _is_number_row(lines[0]):
+        lines = lines[1:]
+    if len(lines) < 3:
+        raise ValueError(f"polygon CSV must have ≥3 points; got {len(lines)}")
+    data = np.loadtxt(lines, delimiter=",", ndmin=2)
     if data.shape[1] < 2:
         raise ValueError(f"polygon CSV must have ≥2 cols (XY); got {data.shape}")
     return data[:, :2]
+
+
+def _count(text: str) -> int:
+    """argparse type: an integer that is not negative."""
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {value}")
+    return value
+
+
+def _output_problem(path: Path) -> str | None:
+    """Why ``path`` cannot be written, or None. Checked before the conversion
+    starts, so a typing error does not cost the whole run."""
+    if path.is_dir():
+        return f"output is a directory: {path}"
+    if not path.parent.is_dir():
+        return f"output directory not found: {path.parent}"
+    if not os.access(path if path.exists() else path.parent, os.W_OK):
+        return f"output is not writable: {path}"
+    return None
+
+
+def _write_output(mesh: CHILmesh, path: Path) -> None:
+    """Write ``mesh`` to ``path``; on failure ``path`` keeps its old content.
+
+    The mesh goes to a temporary file in the same directory, which then
+    replaces ``path`` in one step. The output may therefore be the input
+    file. A device or pipe such as ``/dev/stdout`` cannot be replaced and is
+    written directly.
+    """
+    target = Path(os.path.realpath(path))
+    if target.exists() and not target.is_file():
+        mesh.write_to_fort14(str(target))
+        return
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        mesh.write_to_fort14(str(tmp))
+        if target.exists():
+            tmp.chmod(target.stat().st_mode & 0o7777)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _boundary_loss_warning(mesh: CHILmesh) -> str | None:
+    """Message for open and land boundary segments that the output will lack."""
+    segments = getattr(mesh, "boundary_segments", None) or []
+    if not segments:
+        return None
+    n_open = sum(s["kind"] == "open" for s in segments)
+    return (
+        f"warning: {n_open} open and {len(segments) - n_open} land/flow boundary "
+        "segments of the input are not in the output. The conversion renumbers "
+        "nodes; define the NOPE/NBOU blocks again before you run a model."
+    )
 
 
 def main(argv=None) -> int:
@@ -43,11 +116,11 @@ def main(argv=None) -> int:
                          help="Skip doublet/QVM/cleanup/smooth post-process.")
     parser.add_argument("--no-remove-edges", action="store_true",
                          help="Don't collapse boundary edges/quads.")
-    parser.add_argument("--n-smooth-iter", type=int, default=3,
+    parser.add_argument("--n-smooth-iter", type=_count, default=3,
                          help="FEM smooth passes after post-process (default 3).")
-    parser.add_argument("--max-outer-iter", type=int, default=5,
+    parser.add_argument("--max-outer-iter", type=_count, default=5,
                          help="Outer post-process loop cap (default 5).")
-    parser.add_argument("--max-inner-iter", type=int, default=5,
+    parser.add_argument("--max-inner-iter", type=_count, default=5,
                          help="Inner doublet+QVM loop cap (default 5).")
     parser.add_argument("--refuse-boundary-merge", action="store_true",
                         help="#98 option A: emit 2-3-boundary-edge leftover tris "
@@ -62,39 +135,81 @@ def main(argv=None) -> int:
     if (args.input is None) == (args.from_registry is None):
         parser.error("give exactly one of: input path or --from-registry NAME")
 
+    def fail(message: str, code: int = 2) -> int:
+        """Report on stderr; 2 = bad input or arguments, 1 = conversion failed."""
+        print(f"quadmesh: {message}", file=sys.stderr)
+        return code
+
+    problem = _output_problem(args.output)
+    if problem:
+        return fail(problem)
+
     if args.from_registry is not None:
         from . import registry
         try:
             mesh = registry.fetch_mesh(args.from_registry)
         except (registry.RegistryError, ImportError) as exc:
-            print(f"quadmesh: {exc}", file=sys.stderr)
-            return 2
+            return fail(str(exc))
         label = args.from_registry
     else:
         if not args.input.exists():
             parser.error(f"input not found: {args.input}")
-        mesh = CHILmesh.read_from_fort14(args.input)
+        try:
+            mesh = CHILmesh.read_from_fort14(args.input)
+        except IndexError:
+            return fail(f"cannot read {args.input}: the fort.14 file is empty or cut off")
+        except (OSError, ValueError) as exc:
+            return fail(f"cannot read {args.input}: {exc}")
         label = args.input.name
     print(f"loaded: {label} — {mesh.n_elems} elems, {mesh.n_verts} verts, {mesh.n_layers} layers")
 
-    polygon = _load_polygon(args.polygon) if args.polygon else None
+    if getattr(mesh, "type", None) not in (None, "Triangular"):
+        return fail(
+            f"{label} holds quadrilateral elements ({mesh.type}); "
+            "only a triangular mesh can be converted"
+        )
 
-    out = run_pipeline(
-        mesh,
-        polygon=polygon,
-        can_remove_edges=not args.no_remove_edges,
-        n_smooth_iter=args.n_smooth_iter,
-        do_post_process=not args.no_post_process,
-        max_outer_iter=args.max_outer_iter,
-        max_inner_iter=args.max_inner_iter,
-        refuse_boundary_merge=args.refuse_boundary_merge,
-        preserve_boundary=args.preserve_boundary,
+    polygon = None
+    if args.polygon:
+        try:
+            polygon = _load_polygon(args.polygon)
+        except (OSError, ValueError) as exc:
+            return fail(f"cannot read polygon {args.polygon}: {exc}")
+
+    warning = _boundary_loss_warning(mesh)
+    if warning:
+        print(f"quadmesh: {warning}", file=sys.stderr)
+
+    try:
+        out = run_pipeline(
+            mesh,
+            polygon=polygon,
+            can_remove_edges=not args.no_remove_edges,
+            n_smooth_iter=args.n_smooth_iter,
+            do_post_process=not args.no_post_process,
+            max_outer_iter=args.max_outer_iter,
+            max_inner_iter=args.max_inner_iter,
+            refuse_boundary_merge=args.refuse_boundary_merge,
+            preserve_boundary=args.preserve_boundary,
+        )
+    except InteriorTriangleError as exc:
+        return fail(f"conversion failed: {exc}", 1)
+    except ValueError as exc:
+        if polygon is None:
+            raise  # not about the input: keep the traceback
+        return fail(f"conversion failed: {exc}", 1)
+
+    out.points[:, 2] = interpolate_depth(
+        mesh.points, mesh.connectivity_list, out.points
     )
 
     stats = compute_quality_stats(out)
     print(f"output: {out.n_elems} elems, {out.n_verts} verts")
     print(format_quality_report(stats))
-    out.write_to_fort14(str(args.output))
+    try:
+        _write_output(out, args.output)
+    except OSError as exc:
+        return fail(f"cannot write {args.output}: {exc}", 1)
     maybe_log_share_hint()
     print(f"written: {args.output}")
     return 0
