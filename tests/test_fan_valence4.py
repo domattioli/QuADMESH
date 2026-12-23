@@ -8,6 +8,7 @@ left one hole each in an earlier fan port; they pin the closing step.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ from chilmesh import CHILmesh
 from quadmesh import _tri_removal as tr
 from quadmesh.pipeline import run_pipeline
 
+t2q = sys.modules["quadmesh.tri2quad"]  # the package exports a function of this name
 CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
 # Quad count of the default path (fan off). af3c2ac gave 526, 872, 380;
 # #131 (valence-driven split choice) changes it to the values below.
@@ -160,3 +162,82 @@ def test_resplit_one_cut_no_new_node():
     assert n == 1 and len(q) == 2 and len(pts) == len(P)
     for e in q:
         assert tr._corner_sines(pts[e] if tr._signed_area(pts[e]) > 0 else pts[e[::-1]]).min() > 0.06
+
+
+def _random_mesh(seed):
+    """Graded random Delaunay mesh, deterministic per seed: an annulus for
+    seeds divisible by 3, else a square or a channel."""
+    from scipy.spatial import Delaunay
+    g = np.random.default_rng(seed)
+    kind, n = seed % 3, int(g.integers(12, 60))
+    if kind == 0:
+        ri = g.uniform(.2, .6)
+        k = max(6, int(n * ri))
+        a, b = (np.linspace(0, 2 * np.pi, c, endpoint=False) for c in (n, k))
+        ring = np.r_[np.c_[np.cos(a), np.sin(a)], ri * np.c_[np.cos(b), np.sin(b)]]
+        area, lo, hi, w = np.pi * (1 - ri * ri), -1, 1, 1.0
+    else:
+        w = 1.0 if kind == 1 else g.uniform(.15, .4)
+        nx, ny = n // 2 + 2, max(2, int((n // 2 + 2) * w))
+        x, y = np.linspace(0, 1, nx), np.linspace(0, w, ny + 1)
+        ring = np.r_[np.c_[x, 0 * x], np.c_[x, 0 * x + w],
+                     np.c_[0 * y[1:-1], y[1:-1]], np.c_[0 * y[1:-1] + 1, y[1:-1]]]
+        area, lo, hi = w, 0, 1
+
+    def inside(q, e):
+        if kind == 0:
+            return (np.hypot(*q.T) < 1 - e) & (np.hypot(*q.T) > ri + e)
+        return (q[:, 0] > e) & (q[:, 0] < 1 - e) & (q[:, 1] > e) & (q[:, 1] < w - e)
+
+    h = np.sqrt(area / (n * n / 12))
+    tries = g.uniform(lo, hi, (6000, 2))
+    if kind == 2:
+        tries[:, 1] *= w
+    P, grade = ring, g.uniform(0, .8)
+    for q in tries[inside(tries, .5 * h)]:
+        if np.min(np.hypot(*(P - q).T)) > h * (1 - grade * abs(q[0]) * .9):
+            P = np.r_[P, [q]]
+    T = Delaunay(P).simplices
+    A = np.array([_area(P, list(t)) for t in T])
+    keep = np.abs(A) > 1e-9
+    if kind == 0:
+        keep &= np.hypot(*P[T].mean(1).T) > ri * np.cos(np.pi / k) * .999
+    T = np.array([t if a > 0 else t[::-1] for t, a in zip(T[keep], A[keep], strict=True)])
+    used = np.unique(T)
+    return P[used], np.searchsorted(used, T)
+
+
+@pytest.mark.parametrize("seed", [5, 8, 33])
+def test_fan_nodes_keep_valence_4_next_to_a_vertex_split(seed, monkeypatch):
+    """Raw output: every fan node is a corner of exactly 4 quads, no triangle
+    is left, and every quad that holds a fan node is convex. A vertex split on
+    the fan's ring edge rewrites the fan's rows in place; the fan must still be
+    recognised after that (seeds 5 and 8), and a triangle with no ring contact
+    must still find a partner (seed 33)."""
+    ctxs, pts = [], []
+    init, per_layer = tr.SweepContext.__init__, t2q._quadmesh_plus_per_layer
+    monkeypatch.setattr(tr.SweepContext, "__init__",
+                        lambda self, *a, **k: (init(self, *a, **k), ctxs.append(self))[0])
+
+    def spy(*a, **k):
+        out = per_layer(*a, **k)
+        pts.append(np.asarray(out[2])[:, :2])
+        return out
+
+    monkeypatch.setattr(t2q, "_quadmesh_plus_per_layer", spy)
+    P0, T0 = _random_mesh(seed)
+    mesh = CHILmesh(connectivity=T0, points=np.c_[P0, np.zeros(len(P0))])
+    q = t2q.tri2quad_routine(mesh, fan_valence4=True)
+    P, rows = np.asarray(q.points)[:, :2], np.asarray(q.connectivity_list).astype(int)
+    assert all(len(set(r)) == 4 for r in rows.tolist())
+    ctx = ctxs[0]
+    fans = [rec["m"] for k, rec in enumerate(ctx.fan_records) if k not in ctx.fan_undone]
+    assert fans
+    for m in fans:
+        out_id = int(np.argmin(np.hypot(*(P - pts[0][m]).T)))
+        assert np.allclose(P[out_id], pts[0][m], atol=1e-12)
+        around = [r for r in rows.tolist() if out_id in r]
+        assert len(around) == 4, (seed, m, around)
+        for r in around:
+            poly = P[r] if _area(P, r) > 0 else P[r[::-1]]
+            assert tr._corner_sines(poly).min() > 0, (seed, m, r)
