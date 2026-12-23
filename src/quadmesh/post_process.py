@@ -14,12 +14,67 @@ Pipeline:
 """
 from __future__ import annotations
 
+import copy
+import warnings
+
+import numpy as np
+
 from chilmesh import CHILmesh
 
-from .cleanup_boundary_quads import boundary_points, cleanup_boundary_quads
+from .cleanup_boundary_quads import (
+    FOLD_TOL,
+    boundary_points,
+    cleanup_boundary_quads,
+    corner_sines,
+)
 from .doublet_collapse import _is_quad_row, doublet_collapse
 from .quad_vertex_merge import quad_vertex_merge
 from .remove_unused import remove_unused_vertices
+
+
+def _safe_step(conn: np.ndarray, old: np.ndarray, new: np.ndarray) -> np.ndarray:
+    """Move every vertex from ``old`` toward ``new`` as far as no element suffers.
+
+    An element suffers when it was strictly convex and stops being so, when it
+    was folded and gets worse, or when its worst corner falls below the worst
+    corner of the whole mesh at ``old``. The step of the vertices of such an
+    element is halved, and dropped to zero after six halvings, until no element
+    suffers. An element whose vertices all stay put cannot suffer, so the loop
+    ends. Without any damage the result is exactly ``new``.
+
+    Neither FEM nor spring smoothing gives this guarantee by itself: both move
+    vertices toward an equilibrium that ignores the domain outline, so next to
+    a concave boundary a vertex can cross an edge.
+    """
+    if not np.isfinite(new).all():
+        return old.copy()
+    start = corner_sines(old, conn).min(axis=1)
+    worst = start.min()
+    share = np.ones(len(old))
+    while True:
+        xy = np.where((share == 1.0)[:, None], new, old + share[:, None] * (new - old))
+        now = corner_sines(xy, conn).min(axis=1)
+        folded = (now <= FOLD_TOL) & ((start > FOLD_TOL) | (now < start - FOLD_TOL))
+        suffers = folded | (now < worst - FOLD_TOL)
+        if not suffers.any():
+            return xy
+        near = np.unique(conn[suffers])
+        share[near] = np.where(share[near] > 1.0 / 64.0, 0.5 * share[near], 0.0)
+
+
+def _movable_copy(mesh: CHILmesh) -> CHILmesh:
+    """Copy of ``mesh`` whose points can be changed without touching ``mesh``."""
+    out = copy.copy(mesh)
+    out.points = np.asarray(mesh.points, dtype=float).copy()
+    out.connectivity_list = np.asarray(mesh.connectivity_list).copy()
+    return out
+
+
+def _refresh_after_move(mesh: CHILmesh) -> CHILmesh:
+    """Rebuild what CHILmesh caches about vertex positions (its search trees)."""
+    mesh.__dict__.pop("_centroids_cache", None)
+    mesh.rebuild_adjacencies()
+    return mesh
 
 
 def _quad_rows(conn) -> "np.ndarray":
@@ -30,8 +85,6 @@ def _quad_rows(conn) -> "np.ndarray":
     canonical arity test (``row[2] != row[3]``). Returns an (M, 4) int array;
     empty (shape ``(0, 4)``) when there are no quads.
     """
-    import numpy as np
-
     conn = np.asarray(conn)
     if conn.ndim != 2 or conn.shape[1] != 4 or conn.shape[0] == 0:
         return np.empty((0, 4), dtype=int)
@@ -53,11 +106,10 @@ def truss_smoother(
 
     Splits each quad into 4 triangles sharing a centroid, extracts edge topology,
     then applies spring forces (distmesh2d-style) with frozen edges. Interior
-    nodes move; boundary nodes pinned. Returns mesh with original quad vertices
-    repositioned, centroids discarded.
+    nodes move; boundary nodes pinned. Returns a new mesh with original quad
+    vertices repositioned, centroids discarded. No element is folded by the move
+    (``_safe_step``), triangles of a mixed mesh included.
     """
-    import numpy as np
-
     p = mesh.points[:, :2].copy()
     n_orig = len(p)
 
@@ -207,11 +259,10 @@ def truss_smoother(
             break
 
     # Extract original quad vertices; discard centroids
-    new_p = mesh.points.copy()
-    new_p[:n_orig, :2] = p_ext[:n_orig]
-
-    mesh.points[:, :2] = new_p[:n_orig, :2]
-    return mesh
+    out = _movable_copy(mesh)
+    conn = np.asarray(mesh.connectivity_list, dtype=int)
+    out.points[:, :2] = _safe_step(conn, p, p_ext[:n_orig])
+    return _refresh_after_move(out)
 
 
 def fem_smoother(
@@ -238,16 +289,20 @@ def fem_smoother(
         the 'fem' path short-circuits after one pass regardless of ``n_iter``
         (QuADMESH #107). Non-'fem' methods (e.g. 'angle-based') are genuinely
         iterative and run all ``n_iter`` passes. The other early exit is a
-        revert-and-break if a pass raises.
+        revert-and-break, with a warning, if a pass raises.
+
+        No pass makes the mesh less valid: where the full move would fold an
+        element or lower the worst corner of the mesh, the vertices around that
+        element move less (``_safe_step``).
 
     Args:
-        mesh: CHILmesh to smooth.
+        mesh: CHILmesh to smooth. It is not changed.
         n_iter: Number of passes for non-'fem' methods (the 'fem' path
             short-circuits after one pass — see Note; QuADMESH #107).
+        method: ``"fem"`` or a CHILmesh ``smooth_mesh`` method name.
     """
-    import numpy as np
-
-    mesh = remove_unused_vertices(mesh)
+    mesh = _movable_copy(remove_unused_vertices(mesh))
+    conn = np.asarray(mesh.connectivity_list, dtype=int)
 
     # Boundary vertices are pinned: direct_smoother holds them with a kinf
     # penalty (residual drift up to ~2e-10, not exactly zero) and chilmesh has
@@ -264,17 +319,22 @@ def fem_smoother(
                 mesh.points[:, :2] = np.asarray(new_pts)[:, :2]
             else:
                 mesh.smooth_mesh(method=method, acknowledge_change=True)
-        except Exception:
+        except Exception as exc:
+            warnings.warn(
+                f"fem_smoother stopped, a {method!r} pass failed: {exc}",
+                RuntimeWarning, stacklevel=2,
+            )
             mesh.points[...] = before
             break
         mesh.points[_bidx, :2] = _bxy
+        mesh.points[:, :2] = _safe_step(conn, before[:, :2], mesh.points[:, :2].copy())
         if method == "fem":
             # #107: direct_smoother is a fixed point (position-independent K,
             # pinned boundary). Passes 2+ are numerical no-ops — skip them
             # (~n-fold smoothing wall-clock cut, output unchanged to ~5e-12).
             break
 
-    return mesh
+    return _refresh_after_move(mesh)
 
 
 def two_part_smoother(mesh: CHILmesh, n_iter: int = 3, method: str = "fem") -> CHILmesh:
@@ -283,14 +343,61 @@ def two_part_smoother(mesh: CHILmesh, n_iter: int = 3, method: str = "fem") -> C
     Kept because MADMESHing's compare.py imports this name (MADMESHing#48
     unification contract). Migrate callers to ``fem_smoother``.
     """
-    import warnings
-
     warnings.warn(
         "two_part_smoother is deprecated and will be removed in 0.4.0; use fem_smoother",
         DeprecationWarning,
         stacklevel=2,
     )
     return fem_smoother(mesh, n_iter=n_iter, method=method)
+
+
+def _cleanup_until_stable(mesh: CHILmesh, can_remove_edges: bool, protected_points) -> CHILmesh:
+    """Repeat ``cleanup_boundary_quads`` until a pass removes no element.
+
+    One pass skips every bad quad that touches an already collapsed one, so a
+    row of flat quads along a straight side needs many passes. Each repeated
+    pass removes at least one element, so the loop ends. The shift mode never
+    removes an element and therefore runs once.
+    """
+    while True:
+        n_before = mesh.n_elems
+        mesh = cleanup_boundary_quads(
+            mesh, can_remove_edges=can_remove_edges, protected_points=protected_points
+        )
+        if mesh.n_elems >= n_before:
+            return mesh
+
+
+def _is_quad_only(mesh: CHILmesh) -> bool:
+    """MATLAB runs the boundary cleanup on meshes without triangles only."""
+    return getattr(mesh, "type", None) != "Mixed-Element"
+
+
+def _improve_topology(
+    mesh: CHILmesh, can_remove_edges: bool, protected_points,
+    max_outer_iter: int, max_inner_iter: int,
+) -> CHILmesh:
+    """Doublet collapse, quad-vertex merge and boundary cleanup until stable."""
+    outer = 0
+    n_elems_prev = mesh.n_elems
+    while outer < max_outer_iter:
+        outer += 1
+        inner = 0
+        while inner < max_inner_iter:
+            inner += 1
+            n_before = mesh.n_elems
+            mesh = doublet_collapse(mesh)
+            mesh = quad_vertex_merge(mesh)
+            if mesh.n_elems >= n_before:
+                break
+
+        if _is_quad_only(mesh):
+            mesh = _cleanup_until_stable(mesh, can_remove_edges, protected_points)
+
+        if mesh.n_elems >= n_elems_prev:
+            break
+        n_elems_prev = mesh.n_elems
+    return mesh
 
 
 def post_process_routine(
@@ -332,44 +439,26 @@ def post_process_routine(
         protected_points = boundary_points(mesh)
     if not preserve_boundary:
         protected_points = None
-    outer = 0
-    n_elems_prev = mesh.n_elems
-    while outer < max_outer_iter:
-        outer += 1
-        inner = 0
-        while inner < max_inner_iter:
-            inner += 1
-            n_before = mesh.n_elems
-            mesh = doublet_collapse(mesh)
-            mesh = quad_vertex_merge(mesh)
-            if mesh.n_elems >= n_before:
-                break
 
-        if getattr(mesh, "type", None) != "Mixed-Element":
-            mesh = cleanup_boundary_quads(
-                mesh, can_remove_edges=can_remove_edges,
-                protected_points=protected_points,
-            )
-
-        if mesh.n_elems >= n_elems_prev:
-            break
-        n_elems_prev = mesh.n_elems
-
-    if truss_smooth:
-        mesh = truss_smoother(mesh, fh=truss_fh)
-
-    mesh = fem_smoother(mesh, n_iter=n_smooth_iter)
-
-    # Smoother moves vertices without bowtie guard; fix any self-intersecting
-    # quads it creates by reordering their vertices (no point added/deleted).
-    from .repair import _fix_bowties
-    import numpy as np
-    _conn = np.asarray(mesh.connectivity_list).copy()
-    _conn_fixed, _n_bt = _fix_bowties(_conn, mesh.points)
-    if _n_bt:
-        mesh = CHILmesh(
-            _conn_fixed, mesh.points, grid_name=getattr(mesh, "grid_name", None)
+    def improve(m: CHILmesh) -> CHILmesh:
+        return _improve_topology(
+            m, can_remove_edges, protected_points, max_outer_iter, max_inner_iter
         )
+
+    def smooth(m: CHILmesh) -> CHILmesh:
+        if truss_smooth:
+            m = truss_smoother(m, fh=truss_fh)
+        return fem_smoother(m, n_iter=n_smooth_iter)
+
+    mesh = smooth(improve(mesh))
+    # Smoothing moves the interior vertices, so a boundary collapse that would
+    # have folded a neighbour before can be safe now. Every repeat removes at
+    # least one element, so this ends.
+    while max_outer_iter > 0 and _is_quad_only(mesh):
+        cleaned = _cleanup_until_stable(mesh, can_remove_edges, protected_points)
+        if cleaned.n_elems >= mesh.n_elems:
+            break
+        mesh = smooth(improve(cleaned))
 
     if repair:
         from .repair import repair_chilmesh
