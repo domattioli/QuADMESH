@@ -1,5 +1,7 @@
 """The share-your-mesh hint prints to stderr once per process and honors the opt-out."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -30,9 +32,11 @@ def test_hint_suppressed_by_env(capsys, monkeypatch):
 def test_cli_main_emits_hint_on_stderr(capsys, monkeypatch, tmp_path):
     class FakeMesh:
         n_elems, n_verts, n_layers = 1, 3, 1
+        points = np.eye(3)
+        connectivity_list = np.array([[0, 1, 2]])
 
         def write_to_fort14(self, path):
-            pass
+            Path(path).write_text("mesh")
 
     src = tmp_path / "in.14"
     src.write_text("x")
