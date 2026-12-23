@@ -42,10 +42,17 @@ def _git_blob_sha1(data: bytes) -> str:
 
 
 def _load(item) -> tuple:
-    """(name, mesh, sha1) from a path or an in-memory CHILmesh."""
+    """(name, mesh, sha1) from a path or an in-memory CHILmesh.
+
+    Raises ValueError, naming the file, when a path is not a readable fort.14.
+    """
     if isinstance(item, (str, os.PathLike)):
         path = Path(item)
-        return path.name, CHILmesh.read_from_fort14(path), _git_blob_sha1(path.read_bytes())
+        try:
+            mesh = CHILmesh.read_from_fort14(path)
+        except (OSError, ValueError, IndexError) as exc:
+            raise ValueError(f"cannot read mesh {path}: {exc}") from exc
+        return path.name, mesh, _git_blob_sha1(path.read_bytes())
     mesh = item
     blob = np.asarray(mesh.points).tobytes() + np.asarray(mesh.connectivity_list).tobytes()
     return (getattr(mesh, "grid_name", None) or "mesh"), mesh, _git_blob_sha1(blob)
@@ -85,8 +92,8 @@ def run_benchmark(meshes, adapters=None, disabled=None, timeout_s: float = 600,
     if unknown:
         raise KeyError(f"unknown adapters {unknown}; known: {sorted(registry)}")
     rows, tools, mesh_info = [], {}, []
-    for item in meshes:
-        name, mesh, sha1 = _load(item)
+    # Load every mesh first: a bad path must not throw away finished rows.
+    for name, mesh, sha1 in [_load(item) for item in meshes]:
         mesh_info.append({"name": name, "sha1": sha1, "n_verts": int(mesh.n_verts),
                           "n_tris": int(mesh.n_elems)})
         mixed = _has_quads(mesh)
