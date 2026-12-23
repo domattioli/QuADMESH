@@ -46,12 +46,11 @@ Cells = Tuple[Cell, ...]
 
 
 class ConvexifyReport(NamedTuple):
-    """What ``convexify_arrays`` did. ``remaining`` is 0 unless a quad has no
-    area or crosses itself; every other quad has a strictly convex re-cut."""
+    """What ``convexify_arrays`` did."""
 
-    found: int
-    remaining: int
-    recuts: Dict[str, int]
+    found: int  # quads that were not strictly convex
+    remaining: int  # quads that still are not (see ``_inset`` for when)
+    recuts: Dict[str, int]  # re-cuts done, by kind
     new_vertices: int
 
 
@@ -61,6 +60,7 @@ class _Patch(NamedTuple):
 
 
 class _Recut(NamedTuple):
+    grade: float  # see _grade
     sine: float  # worst corner sine over the new quads
     patch: _Patch
     cells: Cells  # new quads; index k < len(loop) is loop[k], else a new vertex
@@ -83,9 +83,11 @@ def corner_sines(polys: np.ndarray) -> np.ndarray:
     return np.where(ok, cross / np.where(ok, length, 1.0), -1.0)
 
 
-def _doubled_area(polys: np.ndarray) -> np.ndarray:
-    ahead = np.roll(polys, -1, axis=-2)
-    return (polys[..., 0] * ahead[..., 1] - ahead[..., 0] * polys[..., 1]).sum(-1)
+def _clockwise(quads_xy: np.ndarray) -> np.ndarray:
+    """True for the ``(..., 4, 2)`` quads with a negative area. Differences
+    first: map coordinates are large and the quads are small."""
+    d = quads_xy[..., 2:, :] - quads_xy[..., :2, :]  # the two diagonals
+    return d[..., 0, 0] * d[..., 1, 1] - d[..., 0, 1] * d[..., 1, 0] < 0.0
 
 
 def nonconvex_rows(quads: np.ndarray, points: np.ndarray) -> np.ndarray:
@@ -94,7 +96,7 @@ def nonconvex_rows(quads: np.ndarray, points: np.ndarray) -> np.ndarray:
     if not len(quads):
         return np.empty(0, dtype=int)
     polys = np.asarray(points, dtype=float)[:, :2][quads]
-    sign = np.where(_doubled_area(polys) < 0.0, -1.0, 1.0)
+    sign = np.where(_clockwise(polys), -1.0, 1.0)
     return np.flatnonzero((sign[:, None] * corner_sines(polys)).min(axis=1) <= FLAT_SINE)
 
 
@@ -140,23 +142,40 @@ _PAIRS = tuple(_turned(_PAIR, k) for k in range(6))
 # -- vertex placement ----------------------------------------------------------
 
 
-def _worst_sine(outline: np.ndarray, new_xy: np.ndarray, cells: Cells) -> np.ndarray:
-    """Worst corner sine for each of the ``(n, m, 2)`` placements ``new_xy``."""
+def _grade(cells_xy: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """``(grade, worst)`` of sets of cells, ``cells_xy`` being ``(..., c, 4, 2)``.
+
+    ``worst`` is the smallest corner sine over the ``c`` cells. ``grade``, which
+    the search maximises, adds the mean over the cells of their smallest sine,
+    so that the cells which do not hold the worst corner get a good shape too.
+    It is rounded, so that equal choices tie on every machine and the first one
+    wins.
+    """
+    per_cell = corner_sines(cells_xy).min(axis=-1)
+    worst = per_cell.min(axis=-1)
+    grade = np.where(worst > FLAT_SINE, worst + per_cell.mean(axis=-1), worst)
+    return np.round(grade, 9), worst
+
+
+def _grade_placements(outline: np.ndarray, new_xy: np.ndarray,
+                      cells: Cells) -> Tuple[np.ndarray, np.ndarray]:
+    """``_grade`` for each of the ``(n, m, 2)`` placements ``new_xy``."""
     fixed = np.broadcast_to(outline, (len(new_xy),) + outline.shape)
-    xy = np.concatenate([fixed, new_xy], axis=1)
-    return corner_sines(xy[:, np.asarray(cells)]).min(axis=(1, 2))
+    return _grade(np.concatenate([fixed, new_xy], axis=1)[:, np.asarray(cells)])
 
 
 def _improve(outline: np.ndarray, new_xy: np.ndarray, cells: Cells,
-             rounds: int = 14) -> Tuple[float, np.ndarray]:
-    """Pattern search for the placement with the largest worst corner sine.
+             rounds: int = 14) -> Tuple[float, float, np.ndarray]:
+    """Pattern search for the placement with the best grade.
 
     Each new vertex in turn steps towards or away from every outline vertex;
     the step is halved when no vertex improves. The steps follow the shape of
     the patch, so a long thin patch is searched as well as a round one.
+    Returns ``(grade, worst, placement)``.
     """
     best = new_xy.copy()
-    sine = float(_worst_sine(outline, best[None], cells)[0])
+    grades, worsts = _grade_placements(outline, best[None], cells)
+    grade, worst = float(grades[0]), float(worsts[0])
     step = 0.25
     for _ in range(rounds):
         moved = False
@@ -165,20 +184,20 @@ def _improve(outline: np.ndarray, new_xy: np.ndarray, cells: Cells,
             moves = step * np.concatenate([to_vertex, -to_vertex])
             trial = np.repeat(best[None], len(moves), axis=0)
             trial[:, m] += moves
-            sines = _worst_sine(outline, trial, cells)
-            k = int(np.argmax(np.round(sines, 9)))
-            if sines[k] > sine + 1e-9:
-                sine, best, moved = float(sines[k]), trial[k], True
+            grades, worsts = _grade_placements(outline, trial, cells)
+            k = int(np.argmax(grades))
+            if grades[k] > grade + 1e-9:
+                grade, worst, best, moved = float(grades[k]), float(worsts[k]), trial[k], True
         if not moved:
             step *= 0.5
-    return sine, best
+    return grade, worst, best
 
 
-def _best_seed(outline: np.ndarray, seeds: np.ndarray, cells: Cells) -> Tuple[float, np.ndarray]:
-    """The placement of ``seeds`` (``(n, m, 2)``) with the best worst sine."""
-    sines = np.round(_worst_sine(outline, seeds, cells), 9)
-    k = int(np.argmax(sines))
-    return float(sines[k]), seeds[k]
+def _best_seed(outline: np.ndarray, seeds: np.ndarray, cells: Cells) -> Tuple[float, float, np.ndarray]:
+    """``(grade, worst, placement)`` of the best of ``seeds`` (``(n, m, 2)``)."""
+    grades, worsts = _grade_placements(outline, seeds, cells)
+    k = int(np.argmax(grades))
+    return float(grades[k]), float(worsts[k]), seeds[k]
 
 
 def _star_seeds(outline: np.ndarray) -> np.ndarray:
@@ -197,19 +216,35 @@ def _pair_seeds(outline: np.ndarray, step: int) -> np.ndarray:
     return np.array([(p, q) for p in first for q in second])
 
 
+def _cross(a: np.ndarray, b: np.ndarray) -> float:
+    return float(a[0] * b[1] - a[1] * b[0])
+
+
 def _inset_seeds(outline: np.ndarray, notch: int) -> np.ndarray:
     """Corners of an inner quad on the rays from a point ``k`` to the corners.
 
-    ``k`` runs along the diagonal from the bad corner ``notch``, which is inside
-    the quad. For every ``k`` there, some choice of ray fractions gives five
-    strictly convex quads, so this pattern works for any quad that has a
-    positive area and does not cross itself.
+    ``k`` runs along the diagonal from the bad corner ``notch`` to the opposite
+    corner, which is inside the quad. An inner corner at fraction ``f`` of its
+    ray cuts the tip off a triangle ``(corner, next corner, k)``, so the four
+    outer cells are strictly convex for any fractions. The inner cell is too
+    when its corner on the ray to ``notch`` lies beyond the line through its two
+    neighbours. That line meets the ray at ``f * reach``, with ``reach`` >= 1
+    the point where the line through the two neighbours of ``notch`` meets it.
+    The first seed of each ``k`` is built that way, so this pattern works for
+    every bad quad with a proper outline; the others may have a better shape.
     """
-    fractions = np.array(list(product((0.15, 0.35, 0.6, 0.85), repeat=4)))
-    start, end = outline[notch], outline[(notch + 2) % 4]
+    grid = np.array(list(product((0.15, 0.35, 0.6, 0.85), repeat=4)))
+    start, before, after = outline[notch], outline[notch - 1], outline[(notch + 1) % 4]
+    diagonal = outline[(notch + 2) % 4] - start
+    chord = after - before
     seeds = []
     for u in (0.15, 0.3, 0.5, 0.7, 0.85):
-        k = start + u * (end - start)
+        k = start + u * diagonal
+        down = _cross(start - k, chord)
+        reach = max(1.0, _cross(before - k, chord) / down) if down else 1.0
+        safe = np.full(4, 0.5 / reach)
+        safe[notch] = 0.75
+        fractions = np.vstack([safe, grid])
         seeds.append(k + fractions[:, :, None] * (outline - k))
     return np.concatenate(seeds)
 
@@ -224,9 +259,11 @@ class _QuadPatches:
     """Quads with an edge table that is kept current while patches are re-cut."""
 
     def __init__(self, quads: np.ndarray, points: np.ndarray) -> None:
-        self.xy = [p for p in np.asarray(points, dtype=float)[:, :2]]
-        polys = np.asarray(points, dtype=float)[:, :2][quads]
-        flip = _doubled_area(polys) < 0.0
+        self.n_given = len(points)
+        self.xy = list(points[:, :2])
+        self.depth = list(points[:, 2:])  # empty rows for (p, 2) points
+        polys = points[:, :2][quads]
+        flip = _clockwise(polys)
         self.rows: List[List[int]] = [
             [int(v) for v in (q[::-1] if f else q)] for q, f in zip(quads, flip, strict=True)
         ]
@@ -245,9 +282,6 @@ class _QuadPatches:
     def outline(self, loop: Sequence[int]) -> np.ndarray:
         return np.array([self.xy[v] for v in loop])
 
-    def is_bad(self, r: int) -> bool:
-        return bool(corner_sines(self.outline(self.rows[r])).min() <= FLAT_SINE)
-
     def grow(self, patch: _Patch) -> Iterator[_Patch]:
         """``patch`` joined with each quad that shares exactly one edge with it."""
         n = len(patch.loop)
@@ -264,10 +298,14 @@ class _QuadPatches:
             if len(set(loop)) == n + 2:
                 yield _Patch(patch.rows + (r,), loop)
 
-    def apply(self, cut: _Recut, first_new: int) -> None:
-        """Replace the quads of ``cut.patch``; extra quads go to the end."""
-        self.xy += [p for p in cut.new_xy]
-        ids = cut.patch.loop + [first_new + m for m in range(len(cut.new_xy))]
+    def apply(self, cut: _Recut) -> None:
+        """Replace the quads of ``cut.patch``; extra quads go to the end.
+
+        A new vertex gets the mean depth of the patch outline."""
+        ids = cut.patch.loop + [len(self.xy) + m for m in range(len(cut.new_xy))]
+        depth = np.mean([self.depth[v] for v in cut.patch.loop], axis=0)
+        self.xy += list(cut.new_xy)
+        self.depth += [depth] * len(cut.new_xy)
         for r in cut.patch.rows:
             q = self.rows[r]
             for k in range(4):
@@ -285,6 +323,14 @@ class _QuadPatches:
             self._link(r)
 
 
+    def table(self, given: np.ndarray) -> np.ndarray:
+        """All quads as an array; a quad that was not re-cut keeps the vertex
+        order it has in ``given``."""
+        rows = [given[r] if r < len(given) and r not in self.changed else row
+                for r, row in enumerate(self.rows)]
+        return np.array(rows, dtype=int).reshape(-1, 4)
+
+
 _NO_XY = np.empty((0, 2))
 
 
@@ -294,14 +340,14 @@ def _best_split(mesh: _QuadPatches, patches: List[_Patch]) -> Optional[_Recut]:
         return None
     ways = _splits(len(patches[0].loop))
     outlines = np.array([mesh.outline(p.loop) for p in patches])
-    sines = corner_sines(outlines[:, np.asarray(ways)]).min(axis=(-1, -2))
-    p, w = np.unravel_index(int(np.argmax(np.round(sines, 9))), sines.shape)
-    return _Recut(float(sines[p, w]), patches[p], ways[w], _NO_XY)
+    grades, worst = _grade(outlines[:, np.asarray(ways)])
+    p, w = np.unravel_index(int(np.argmax(grades)), grades.shape)
+    return _Recut(float(grades[p, w]), float(worst[p, w]), patches[p], ways[w], _NO_XY)
 
 
 def _improved(mesh: _QuadPatches, cut: _Recut) -> _Recut:
-    sine, new_xy = _improve(mesh.outline(cut.patch.loop), cut.new_xy, cut.cells)
-    return cut._replace(sine=sine, new_xy=new_xy)
+    grade, sine, new_xy = _improve(mesh.outline(cut.patch.loop), cut.new_xy, cut.cells)
+    return cut._replace(grade=grade, sine=sine, new_xy=new_xy)
 
 
 def _best_placed(mesh: _QuadPatches, patches: List[_Patch], kind: str) -> Optional[_Recut]:
@@ -314,19 +360,23 @@ def _best_placed(mesh: _QuadPatches, patches: List[_Patch], kind: str) -> Option
         outline = mesh.outline(patch.loop)
         for step, cells in enumerate(_STARS if kind == "star" else _PAIRS):
             seeds = _star_seeds(outline) if kind == "star" else _pair_seeds(outline, step)
-            sine, new_xy = _best_seed(outline, seeds, cells)
-            starts.append(_Recut(sine, patch, cells, new_xy))
-    starts.sort(key=lambda c: -c.sine)  # stable: ties keep the row order
+            grade, sine, new_xy = _best_seed(outline, seeds, cells)
+            starts.append(_Recut(grade, sine, patch, cells, new_xy))
+    starts.sort(key=lambda c: -c.grade)  # stable: ties keep the row order
     ends = [_improved(mesh, c) for c in starts[:SEARCHED]]
-    return max(ends, key=lambda c: round(c.sine, 9), default=None)
+    return max(ends, key=lambda c: c.grade, default=None)
 
 
 def _inset(mesh: _QuadPatches, patch: _Patch) -> _Recut:
-    """Re-cut of one quad with four new vertices (always possible)."""
+    """Re-cut of one quad with four new vertices.
+
+    It exists for every quad with a straight or a reflex corner. The exception
+    is an outline that crosses or touches itself (so also a quad with no area),
+    or one so thin that no cut has every corner sine above ``FLAT_SINE``."""
     outline = mesh.outline(patch.loop)
     notch = int(np.argmin(corner_sines(outline)))
-    sine, new_xy = _best_seed(outline, _inset_seeds(outline, notch), _INSET)
-    return _improved(mesh, _Recut(sine, patch, _INSET, new_xy))
+    grade, sine, new_xy = _best_seed(outline, _inset_seeds(outline, notch), _INSET)
+    return _improved(mesh, _Recut(grade, sine, patch, _INSET, new_xy))
 
 
 def _choose(mesh: _QuadPatches, r: int) -> Optional[Tuple[str, _Recut]]:
@@ -383,28 +433,22 @@ def convexify_arrays(
 
     mesh = _QuadPatches(quads, points)
     recuts: Dict[str, int] = {}
-    depths: List[np.ndarray] = []
-    remaining = 0
     for r in (int(b) for b in bad):
         if r in mesh.changed:
             continue  # an earlier re-cut took this quad with it
-        found = _choose(mesh, r)
-        if found is None:
-            remaining += 1
+        chosen = _choose(mesh, r)
+        if chosen is None:
             continue
-        kind, cut = found
-        first_new = len(mesh.xy)
-        mesh.apply(cut, first_new)
+        kind, cut = chosen
         recuts[kind] = recuts.get(kind, 0) + 1
-        for _ in cut.new_xy:
-            depths.append(points[[v for v in cut.patch.loop if v < len(points)], 2:].mean(axis=0))
+        mesh.apply(cut)
 
-    out = np.array([mesh.rows[r] if r in mesh.changed or r >= len(quads) else quads[r]
-                    for r in range(len(mesh.rows))], dtype=int).reshape(-1, 4)
-    if depths:
-        added = np.hstack([np.array(mesh.xy[len(points):]), np.array(depths)])
-        points = np.vstack([points, added])
-    return out, points, ConvexifyReport(len(bad), remaining, recuts, len(depths))
+    new_vertices = len(mesh.xy) - mesh.n_given
+    if new_vertices:
+        points = np.vstack([points, np.hstack([mesh.xy[mesh.n_given:], mesh.depth[mesh.n_given:]])])
+    out = mesh.table(quads)
+    remaining = len(nonconvex_rows(out, points))
+    return out, points, ConvexifyReport(len(bad), remaining, recuts, new_vertices)
 
 
 def quad_row_mask(conn: np.ndarray) -> np.ndarray:
@@ -426,8 +470,10 @@ def convexify_quads(mesh: CHILmesh, protected: Optional[Iterable[int]] = None) -
 
     Args:
         mesh: Conforming quad or mixed mesh. It is not changed.
-        protected: Ids of the vertices that must not move. This version moves
-            no vertex at all, so every id is safe.
+        protected: Ids of the vertices that must not move. It changes nothing:
+            no vertex moves. (Moving interior vertices as well was tried on 79
+            meshes; it saved 17 of 13009 quads on raw output and was never used
+            on post-processed output.)
 
     Returns:
         ``mesh`` itself when no quad was re-cut. Otherwise a new mesh: triangle rows
@@ -435,14 +481,14 @@ def convexify_quads(mesh: CHILmesh, protected: Optional[Iterable[int]] = None) -
         quads follow at the end.
 
     Warns:
-        RuntimeWarning: some quads have no strictly convex re-cut, which means
-            that they have no area or cross themselves.
+        RuntimeWarning: some quads have no strictly convex re-cut (see
+            ``_inset`` for when); the message has their number.
     """
     conn = np.asarray(mesh.connectivity_list, dtype=int)
     is_quad = quad_row_mask(conn)
     rows, points, report = convexify_arrays(conn[is_quad], mesh.points)
     warn_remaining(report)
-    if report.found == report.remaining:  # nothing bad, or nothing to be done
+    if not report.recuts:
         return mesh
     out = conn.copy()
     n = int(is_quad.sum())
@@ -456,5 +502,5 @@ def warn_remaining(report: ConvexifyReport) -> None:
     if report.remaining:
         warnings.warn(
             f"{report.remaining} quad(s) are not strictly convex and have no "
-            "convex re-cut (no area, or the outline crosses itself)",
+            "convex re-cut (the outline crosses or touches itself, or is too thin)",
             RuntimeWarning, stacklevel=3)

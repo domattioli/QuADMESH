@@ -110,3 +110,12 @@ def test_zero_area_quads(domain):
         if area < 1e-10:
             degenerate.append(i)
     assert not degenerate, f"{len(degenerate)} degenerate quads"
+
+
+def test_all_quads_strictly_convex(domain):
+    """No quad has a straight or reflex corner (#147)."""
+    from quadmesh.convexify import nonconvex_rows, quad_row_mask
+    result = _run_quadmesh_plus(domain)
+    conn = np.asarray(result.connectivity_list)
+    bad = nonconvex_rows(conn[quad_row_mask(conn)], result.points)
+    assert not len(bad), f"{len(bad)} quads are not strictly convex"

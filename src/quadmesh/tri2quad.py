@@ -1142,8 +1142,8 @@ def tri2quad_routine(
 
     Warns:
         RuntimeWarning: ``convex_quads`` is on and some quads could not be made
-            strictly convex. That happens only for a quad that has no area or
-            crosses itself.
+            strictly convex. That happens only for a quad whose outline crosses
+            or touches itself, or is extremely thin.
 
     Returns:
         A new CHILmesh of quads (quad-pure by default), or quads plus residual
