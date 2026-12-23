@@ -29,6 +29,8 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
+from .convexify import convexify_arrays, warn_remaining
+
 
 def _tri_edges(tri) -> List[Tuple[int, int]]:
     a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
@@ -1090,6 +1092,7 @@ def tri2quad_routine(
     point_insert: bool = True,
     refuse_boundary_merge: bool = False,
     fan_valence4: bool = False,
+    convex_quads: bool = True,
 ) -> CHILmesh:
     """Convert ``domain`` (triangular) into a quad CHILmesh.
 
@@ -1131,6 +1134,16 @@ def tri2quad_routine(
         fan_valence4: opt-in (#133, default OFF). Close a leftover tri on an
             interior ring edge with a 3-triangle fan around a new node, and
             steer the layer matcher so the node ends with valence 4.
+        convex_quads: re-cut every quad that is not strictly convex (#147, default
+            ON; see ``convexify.convexify_arrays``). The re-cut adds only
+            interior vertices and moves none. Set False for the output of the
+            layer sweep as it is, bit for bit, which holds quads with a straight
+            corner on the boundary and darts inside.
+
+    Warns:
+        RuntimeWarning: ``convex_quads`` is on and some quads could not be made
+            strictly convex. That happens only for a quad that has no area or
+            crosses itself.
 
     Returns:
         A new CHILmesh of quads (quad-pure by default), or quads plus residual
@@ -1247,6 +1260,10 @@ def tri2quad_routine(
         from ._tri_removal import SweepContext, resplit_straight_boundary_quads
         quads_arr, points, _ = resplit_straight_boundary_quads(
             quads_arr, points, SweepContext.MIN_SINE)
+
+    if convex_quads and quads_arr.size > 0:
+        quads_arr, points, report = convexify_arrays(quads_arr, points)
+        warn_remaining(report)
 
     if quads_arr.size > 0 and surviving_tris.size > 0:
         tris_padded = np.hstack([surviving_tris, surviving_tris[:, [2]]])
