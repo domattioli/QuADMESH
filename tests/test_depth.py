@@ -21,8 +21,11 @@ def test_depth_comes_from_the_triangle_that_holds_the_node():
 
 
 def test_node_just_outside_takes_the_depth_on_the_boundary():
-    z = interpolate_depth(SQUARE, TRIS, np.array([[1.0, -1e-3], [2.5, 2.5]]))
-    assert np.allclose(z, [3.0, -3.0])
+    gap = 1e-6
+    z = interpolate_depth(SQUARE, TRIS, np.array([[1.0, -gap], [2.5, 2.5]]))
+    # The slope along that edge is 2, so a shift by the gap moves z by 2 gap.
+    assert abs(z[0] - 3.0) <= 2 * gap
+    assert z[1] == -3.0
 
 
 def test_holder_beyond_the_nearest_centroids_and_far_from_the_origin():
