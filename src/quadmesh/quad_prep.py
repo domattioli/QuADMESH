@@ -46,10 +46,10 @@ _PAIR_HINT_WEIGHT: float = 0.1
 # are treated as boundary nodes for pinning + projection (FR-003).
 _GEPS_DEFAULT: float = 1.0e-10
 
-# Boundary-band rotation cap radius: nodes within `_BOUNDARY_BAND_FACTOR
-# * h_local` of the SDF zero level-set get a clamped per-element
-# rotation (FR-007).
-_BOUNDARY_BAND_FACTOR: float = 2.0
+# Smallest share of its area that a triangle may keep in one outer pass.
+# A move that shrinks a triangle below this share, or inverts it, is cut
+# back (see `_limit_inversions`).
+_MIN_AREA_RATIO: float = 1.0e-3
 
 
 def smooth_for_quadrangulation(
@@ -65,14 +65,21 @@ def smooth_for_quadrangulation(
     Implements the SVD-invariant FEM target-Jacobian formulation
     (Formulation 1 in ``specs/004-quad-prep-smoother/research.md``).
     Connectivity is preserved (FR-002): ``t_out`` is the same array
-    object as ``t``.
+    object as ``t``. The inputs are not changed.
+
+    These nodes keep their input coordinates exactly: every node on a
+    boundary edge of the triangulation, every node on the zero level-set of
+    ``fd`` (within ``1e-3`` times the median edge length), and every node
+    that no triangle uses. A triangle with positive area keeps a positive
+    area.
 
     Parameters
     ----------
     p : ndarray, shape (N, 2), dtype float64
         Node coordinates of the input triangulation.
-    t : ndarray, shape (M, 3), dtype int64
-        Triangle index triples; CCW winding.
+    t : ndarray, shape (M, 3), integer dtype
+        Triangle index triples. Either winding is accepted; the rows are
+        returned as given.
     fd : callable
         Signed-distance function ``fd(q) -> distances`` for ``q`` of
         shape ``(K, 2)``. **Required** (FR-013).
@@ -91,19 +98,22 @@ def smooth_for_quadrangulation(
     Returns
     -------
     p_out : ndarray, shape (N, 2), dtype float64
-    t_out : ndarray, shape (M, 3), dtype int64
+    t_out : ndarray, shape (M, 3)
         Same array object as input ``t``.
 
     Raises
     ------
     ValueError
-        If ``fd is None`` (FR-013), or input shapes are invalid, or
-        ``n_outer < 1``.
+        If ``fd is None`` (FR-013), input shapes are invalid, ``p`` holds
+        NaN or infinity, ``t`` is not integer or points outside ``p``,
+        ``fd`` or ``h`` does not return one finite value per point (``h``
+        also positive), or ``n_outer < 1``.
     """
     if fd is None:
         raise ValueError("fd is required; pass an SDF callable")
 
     p = np.asarray(p, dtype=np.float64)
+    t = np.asarray(t)
     if p.ndim != 2 or p.shape[1] != 2:
         raise ValueError(f"p must be (N, 2); got shape {p.shape}")
     if t.ndim != 2 or t.shape[1] != 3:
@@ -115,27 +125,106 @@ def smooth_for_quadrangulation(
     if len(t) == 0 or len(t) == 1:
         return p.copy(), t
 
+    if not np.issubdtype(t.dtype, np.integer):
+        raise ValueError(f"t must hold integer node indices; got dtype {t.dtype}")
+    if t.min() < 0 or t.max() >= len(p):
+        raise ValueError(
+            f"t points outside p: indices {t.min()}..{t.max()} for {len(p)} nodes"
+        )
+    if not np.isfinite(p).all():
+        raise ValueError("p holds NaN or infinite coordinates")
+
+    # The target rotation assumes CCW triangles, so work on a CCW copy.
+    t_ccw = _ccw_triangles(p, t)
+
     # geps follows the distmesh convention: 1e-3 * median edge length.
     # Computed from the input mesh once and held fixed across outer
     # iterations.
-    geps = _auto_geps(p, t)
+    geps = _auto_geps(p, t_ccw)
 
     # Boundary node mask is determined by the *input* mesh (FR-003) and
     # held fixed across outer iterations — topology and the boundary
-    # ring don't change.
-    boundary_mask = _boundary_node_mask(p, fd, geps=geps)
+    # ring don't change. A boundary node that misses the SDF zero set
+    # (coarse or rounded input, wrong SDF) is pinned too: a free one lets
+    # the domain shrink, and a mesh part without any pinned node has no
+    # unique solution.
+    on_sdf = _boundary_node_mask(p, fd, geps=geps)
+    pinned = on_sdf | _topological_pins(t_ccw, len(p))
 
     # Build pairing map once (topology is invariant).
-    pairs = _build_pairing_map(p, t) if pair_hint else None
+    pairs = _build_pairing_map(p, t_ccw) if pair_hint else None
 
     p_cur = p.copy()
     for _ in range(int(n_outer)):
-        p_cur = _smoother_step(
-            p_cur, t, fd=fd, h=h, pairs=pairs, boundary_mask=boundary_mask
+        p_new = _smoother_step(
+            p_cur, t_ccw, fd=fd, h=h, pairs=pairs, boundary_mask=pinned
         )
-        p_cur = _project_boundary_nodes(p_cur, fd, geps=geps, mask=boundary_mask)
+        p_cur = _limit_inversions(p_cur, p_new, t_ccw)
+        p_cur = _project_boundary_nodes(p_cur, fd, geps=geps, mask=on_sdf)
 
     return p_cur, t
+
+
+def _signed_double_area(
+    p: NDArray[np.float64], t: NDArray[np.int64]
+) -> NDArray[np.float64]:
+    """Twice the signed area of each triangle (positive for CCW)."""
+    a = p[t[:, 1]] - p[t[:, 0]]
+    b = p[t[:, 2]] - p[t[:, 0]]
+    return a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+
+
+def _ccw_triangles(
+    p: NDArray[np.float64], t: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """Copy of ``t`` as int64 with every clockwise row reversed."""
+    out = t.astype(np.int64)
+    cw = _signed_double_area(p, out) < 0
+    out[cw] = out[cw][:, [0, 2, 1]]
+    return out
+
+
+def _topological_pins(t: NDArray[np.int64], n: int) -> NDArray[np.bool_]:
+    """Mask of nodes on a boundary edge (one triangle) or in no triangle.
+
+    A node without a triangle gives an empty row in the stiffness matrix,
+    so it must be pinned or the whole solve returns NaN.
+    """
+    edges = np.sort(np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    uniq, count = np.unique(edges, axis=0, return_counts=True)
+    mask = np.ones(n, dtype=bool)
+    mask[t.ravel()] = False
+    mask[uniq[count == 1].ravel()] = True
+    return mask
+
+
+def _limit_inversions(
+    p_old: NDArray[np.float64],
+    p_new: NDArray[np.float64],
+    t: NDArray[np.int64],
+) -> NDArray[np.float64]:
+    """Cut back the moves that would invert or flatten a valid triangle.
+
+    The linear solve has no validity constraint: a size field ``h`` that
+    does not fit the mesh pushes nodes through their neighbours. The nodes
+    of each spoiled triangle get half of their move, again and again, and
+    no move after 10 rounds. ``p_new`` is returned as is when all triangles
+    are fine.
+    """
+    area_old = _signed_double_area(p_old, t)
+    share = np.ones(len(p_old))
+    p_out = p_new
+    rounds = 0
+    while True:
+        spoiled = (area_old > 0) & (
+            _signed_double_area(p_out, t) < _MIN_AREA_RATIO * area_old
+        )
+        if not spoiled.any():
+            return p_out
+        rounds += 1
+        nodes = np.unique(t[spoiled])
+        share[nodes] = 0.5 * share[nodes] if rounds <= 10 else 0.0
+        p_out = p_old + share[:, None] * (p_new - p_old)
 
 
 def _auto_geps(p: NDArray[np.float64], t: NDArray[np.int64]) -> float:
@@ -173,8 +262,10 @@ def _smoother_step(
     stiffness K_local = D^T D (constant 6x6), local RHS b_k =
     D^T vec(W_k).
 
-    Boundary nodes (|fd(p)| < geps) pinned by adding _KINF*I to their
-    diagonal block (D-002).
+    Nodes in ``boundary_mask`` (default: |fd(p)| < geps) are pinned by
+    adding _KINF*I to their diagonal block (D-002). The penalty leaves a
+    drift near 1e-12 of the coordinates, so their input coordinates are
+    written back after the solve.
     """
     N = len(p)
     M = len(t)
@@ -193,22 +284,14 @@ def _smoother_step(
     # `forced_perm[k] = pi`  ⇒ vertex t[k, PERMS[pi, 0]] is the corner.
     forced_perm = np.full(M, -1, dtype=np.int64)
     if pairs is not None:
-        # For each paired triangle, find the longest edge (the one
-        # shared with its partner) and force the corner to the vertex
-        # opposite that edge. PERMS rotate the corner: PERM 0 → corner
-        # at local vertex 0, edge (1,2); PERM 1 → corner 1, edge (2,0);
-        # PERM 2 → corner 2, edge (0,1).
-        # Longest-edge-idx in {0,1,2} maps directly: edge 0 = (0,1) →
-        # corner = 2 → perm 2. edge 1 = (1,2) → corner = 0 → perm 0.
-        # edge 2 = (2,0) → corner = 1 → perm 1.
-        edge_to_perm = np.array([2, 0, 1], dtype=np.int64)
-        e0 = np.hypot(p[t[:, 1], 0] - p[t[:, 0], 0], p[t[:, 1], 1] - p[t[:, 0], 1])
-        e1 = np.hypot(p[t[:, 2], 0] - p[t[:, 1], 0], p[t[:, 2], 1] - p[t[:, 1], 1])
-        e2 = np.hypot(p[t[:, 0], 0] - p[t[:, 2], 0], p[t[:, 0], 1] - p[t[:, 2], 1])
-        edge_len = np.column_stack([e0, e1, e2])
-        longest_edge = np.argmax(edge_len, axis=1)
-        paired_mask = pairs >= 0
-        forced_perm[paired_mask] = edge_to_perm[longest_edge[paired_mask]]
+        # The corner of a paired triangle is the vertex that its partner
+        # does not have. Read it from the connectivity: `pairs` holds the
+        # longest edges of the *input* mesh, and the longest edge of a
+        # triangle can change after the first outer pass. PERMS rotate
+        # the corner: PERM i → corner at local vertex i.
+        paired = np.flatnonzero(pairs >= 0)
+        shared = (t[paired][:, :, None] == t[pairs[paired]][:, None, :]).any(axis=2)
+        forced_perm[paired] = np.argmin(shared, axis=1)
 
     best_perm = np.zeros(M, dtype=np.int64)
     best_S = np.empty((M, 2), dtype=np.float64)
@@ -261,7 +344,9 @@ def _smoother_step(
     #   right-isoceles meshes are fixed points.
     if h is not None:
         centroids = (p[t[:, 0]] + p[t[:, 1]] + p[t[:, 2]]) / 3.0
-        sigma = np.asarray(h(centroids)).reshape(-1) / np.sqrt(2.0)
+        sigma = _field_values(h, centroids, "h") / np.sqrt(2.0)
+        if not (sigma > 0).all():
+            raise ValueError("h must return a positive edge length at every point")
     else:
         sigma = (S[:, 0] + S[:, 1]) / 2.0
 
@@ -339,6 +424,7 @@ def _smoother_step(
     # Solve and reshape.
     x = spla.spsolve(A_global.tocsc(), b_global)
     p_new = x.reshape(N, 2)
+    p_new[boundary_mask] = p[boundary_mask]
     return p_new
 
 
@@ -485,7 +571,25 @@ def _boundary_node_mask(
     geps: float = _GEPS_DEFAULT,
 ) -> NDArray[np.bool_]:
     """Identify boundary nodes: ``|fd(p)| < geps``."""
-    return np.abs(np.asarray(fd(p)).reshape(-1)) < geps
+    return np.abs(_field_values(fd, p, "fd")) < geps
+
+
+def _field_values(
+    field: Callable, p: NDArray[np.float64], name: str
+) -> NDArray[np.float64]:
+    """Values of a user callable at ``p``: one finite float per point.
+
+    A scalar result is used for every point. ``name`` is the parameter name
+    for the error message.
+    """
+    v = np.asarray(field(p), dtype=np.float64).reshape(-1)
+    if v.size == 1:
+        v = np.full(len(p), v[0])
+    if len(v) != len(p):
+        raise ValueError(f"{name} returned {len(v)} values for {len(p)} points")
+    if not np.isfinite(v).all():
+        raise ValueError(f"{name} returned NaN or infinity")
+    return v
 
 
 def _compute_element_jacobian(

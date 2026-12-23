@@ -396,3 +396,132 @@ def test_quality_finite_after_smoothing() -> None:
     p_out, _ = smooth_for_quadrangulation(p, t, fd=fd, n_outer=2)
     q = _right_iso_quality(p_out, t)
     assert np.isfinite(q) and 0.0 <= q <= 1.0
+
+
+# --- Contract on hard inputs -----------------------------------------
+
+
+def _signed_areas(p: np.ndarray, t: np.ndarray) -> np.ndarray:
+    a = p[t[:, 1]] - p[t[:, 0]]
+    b = p[t[:, 2]] - p[t[:, 0]]
+    return 0.5 * (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+
+
+def _boundary_nodes(t: np.ndarray) -> np.ndarray:
+    e = np.sort(np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    uniq, count = np.unique(e, axis=0, return_counts=True)
+    return np.unique(uniq[count == 1])
+
+
+@pytest.mark.parametrize("name,rings_fn,h", _MVP_DOMAINS)
+def test_boundary_nodes_keep_exact_coordinates(
+    name: str, rings_fn: Callable, h: float
+) -> None:
+    """Boundary coordinates are bit-identical, also far from the origin."""
+    p, t, fd = _make_mesh(rings_fn, h)
+    p = p + 1.0e6
+    p_in, t_in = p.copy(), t.copy()
+    p_out, _ = smooth_for_quadrangulation(p, t, fd=lambda q: fd(q - 1.0e6))
+    b = _boundary_nodes(t)
+    np.testing.assert_array_equal(p_out[b], p[b])
+    assert np.abs(p_out - p).max() > 1e-3, f"{name}: no interior node moved"
+    np.testing.assert_array_equal(p, p_in)
+    np.testing.assert_array_equal(t, t_in)
+
+
+def test_unused_node_does_not_break_the_solve() -> None:
+    """A node in no triangle stays put and does not change the other nodes."""
+    p, t, fd = _make_mesh(_square_rings, 0.3)
+    want, _ = smooth_for_quadrangulation(p, t, fd=fd)
+    p_extra = np.vstack([p, [[0.1, 0.2]]])  # interior, so not on the SDF zero set
+    got, _ = smooth_for_quadrangulation(p_extra, t, fd=fd)
+    np.testing.assert_array_equal(got[-1], [0.1, 0.2])
+    np.testing.assert_allclose(got[:-1], want, atol=1e-12)
+
+
+@pytest.mark.parametrize("step", [1, 2])
+def test_winding_does_not_change_the_result(step: int) -> None:
+    """All-clockwise (step 1) and mixed (step 2) rows give the CCW result."""
+    p, t, fd = _make_mesh(_l_shape_rings, 0.15)
+    want, _ = smooth_for_quadrangulation(p, t, fd=fd)
+    t_cw = t.copy()
+    t_cw[::step] = t_cw[::step, ::-1]
+    got, t_out = smooth_for_quadrangulation(p, t_cw, fd=fd)
+    assert t_out is t_cw
+    np.testing.assert_allclose(got, want, atol=1e-10)
+
+
+def test_boundary_off_the_sdf_zero_set_stays() -> None:
+    """Boundary nodes that miss the SDF zero set must not drift inward.
+
+    The mesh has two separate squares. The SDF knows only the first one, so
+    no node of the second square is near its zero set.
+    """
+    p, t, fd = _make_mesh(_square_rings, 0.3)
+    p2 = np.vstack([p, p + [5.0, 0.0]])
+    t2 = np.vstack([t, t + len(p)])
+    p_out, _ = smooth_for_quadrangulation(p2, t2, fd=fd)
+    b = _boundary_nodes(t2)
+    np.testing.assert_array_equal(p_out[b], p2[b])
+    # Both squares hold the same mesh, so both must get the same answer.
+    np.testing.assert_allclose(p_out[len(p):] - [5.0, 0.0], p_out[: len(p)], atol=1e-10)
+
+
+@pytest.mark.parametrize("size", [2.0, 5.0])
+def test_oversized_h_does_not_invert_triangles(size: float) -> None:
+    """A size field far above the mesh size must not fold the mesh."""
+    p, t, fd = _make_mesh(_square_with_hole_rings, 0.3)
+    p_out, _ = smooth_for_quadrangulation(
+        p, t, fd=fd, h=lambda q: np.full(len(q), size)
+    )
+    assert _signed_areas(p_out, t).min() > 0.0
+
+
+def test_pair_corner_is_opposite_the_shared_edge() -> None:
+    """The right angle goes opposite the edge shared with the partner.
+
+    Pairs come from the input mesh. In a later pass the longest edge of a
+    triangle can be another edge: here edge (0, 2) is longer than the shared
+    edge (0, 1). With the right angle at the free vertex 2, both legs start
+    there, so the solve puts it at distance ``sigma / sqrt(2)`` from the
+    midpoint of the shared edge (``sigma`` = mean singular value).
+    """
+    from quadmesh.quad_prep import _smoother_step
+
+    p = np.array([[0.0, 0.0], [1.0, 0.0], [0.9, 0.8], [0.5, -0.5]])
+    t = np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int64)
+    out = _smoother_step(
+        p, t, fd=None, h=None,
+        pairs=np.array([1, 0], dtype=np.int64),
+        boundary_mask=np.array([True, True, False, True]),
+    )
+    jac = np.column_stack([p[0] - p[2], p[1] - p[2]])
+    sigma = np.linalg.svd(jac, compute_uv=False).mean()
+    dist = np.hypot(*(out[2] - 0.5 * (p[0] + p[1])))
+    assert dist == pytest.approx(sigma / np.sqrt(2.0), rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "change, match",
+    [
+        (dict(p_nan=True), "p holds NaN"),
+        (dict(fd=lambda q: np.full(len(q), np.nan)), "fd returned NaN"),
+        (dict(fd=lambda q: np.zeros(len(q) + 1)), "fd returned"),
+        (dict(h=lambda q: np.zeros(len(q))), "h must return a positive"),
+        (dict(t_add=[0, 1, 10_000]), "t points outside p"),
+        (dict(t_add=[0, 1, -1]), "t points outside p"),
+        (dict(t_float=True), "integer"),
+    ],
+)
+def test_bad_values_raise_value_error(change: dict, match: str) -> None:
+    """Values that cannot give a mesh are named, not smoothed into garbage."""
+    p, t, fd = _make_mesh(_square_rings, 0.4)
+    if change.get("p_nan"):
+        p[-1, 0] = np.nan
+        fd = lambda q: np.zeros(len(q))
+    if "t_add" in change:
+        t = np.vstack([t, [change["t_add"]]])
+    if change.get("t_float"):
+        t = t.astype(float)
+    with pytest.raises(ValueError, match=match):
+        smooth_for_quadrangulation(p, t, fd=change.get("fd", fd), h=change.get("h"))
