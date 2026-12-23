@@ -99,11 +99,14 @@ def test_preserve_boundary_keeps_original_vertices(name):
 # Valence ruling (bisection and vertex splits in one pool, final-valence
 # cost): Block_O 40 -> 39, annulus 96 -> 115, structuredMesh1 10 -> 9
 # (re-measured before/after that change).
+# Collapse guard (a domain corner stays, no neighbour folds, limited change of
+# the outline): fewer vertices lost. Block_O 39 -> 38, annulus 115 -> 106,
+# structuredMesh1 9 -> 6 (re-measured before/after that change).
 DEFAULT_LOST = {
-    "Block_O.14": 39,
-    "annulus_200pts.fort.14": 115,
+    "Block_O.14": 38,
+    "annulus_200pts.fort.14": 106,
     "donut_domain.fort.14": 0,
-    "structuredMesh1.14": 9,
+    "structuredMesh1.14": 6,
 }
 
 
