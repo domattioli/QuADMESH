@@ -20,6 +20,7 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
+from ._rows import quad_row_mask
 from .remove_unused import remove_unused_vertices
 
 
@@ -30,6 +31,7 @@ def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
 
     bdy_verts = set(int(v) for v in mesh.boundary_node_indices())
     cl = mesh.connectivity_list
+    is_quad = quad_row_mask(cl)
 
     # Collect candidate diagonals per quad: (v0, v2) and (v1, v3).
     eligible_quads = []  # (elem_id, v_keep, v_drop, side2_elems, side1_elems)
@@ -37,7 +39,7 @@ def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
 
     for elem_id in range(mesh.n_elems):
         row = cl[elem_id]
-        if int(row[2]) == int(row[3]):
+        if not is_quad[elem_id]:
             continue  # tri (padded)
         verts = row.astype(int).tolist()
 
@@ -51,7 +53,7 @@ def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
 
             # All neighbours must be quads.
             neighbours = set(int(e) for e in elems_v1 + elems_v2) - {elem_id}
-            if any(int(cl[n, 2]) == int(cl[n, 3]) for n in neighbours):
+            if not all(is_quad[n] for n in neighbours):
                 continue
 
             # Disjointness with already-claimed quads.

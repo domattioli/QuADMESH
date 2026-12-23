@@ -15,12 +15,10 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
+from ._rows import is_quad_row
 from .remove_unused import remove_unused_vertices
 
-
-def _is_quad_row(row: np.ndarray) -> bool:
-    """4-col conn row is a quad iff its 3rd and 4th verts differ."""
-    return row.shape[0] == 4 and int(row[2]) != int(row[3])
+_is_quad_row = is_quad_row  # name imported by post_process
 
 
 def doublet_collapse(mesh: CHILmesh) -> CHILmesh:
@@ -46,7 +44,7 @@ def doublet_collapse(mesh: CHILmesh) -> CHILmesh:
         ea, eb = int(elems[0]), int(elems[1])
         if consumed[ea] or consumed[eb]:
             continue
-        if not (_is_quad_row(new_rows[ea]) and _is_quad_row(new_rows[eb])):
+        if not (is_quad_row(new_rows[ea]) and is_quad_row(new_rows[eb])):
             continue
 
         ra = new_rows[ea]
