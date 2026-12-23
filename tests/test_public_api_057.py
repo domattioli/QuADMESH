@@ -13,7 +13,7 @@ import pytest
 import quadmesh
 
 SNAPSHOT = {
-    'tri2quad': "(domain: 'CHILmesh', can_remove_edges: 'bool' = True, parent: 'Optional[CHILmesh]' = None, aggressive: 'bool' = False, remove_boundary_tris: 'bool' = True, method: 'str' = 'quadmesh+', minimize_boundary_change: 'Optional[bool]' = None, point_insert: 'bool' = True, refuse_boundary_merge: 'bool' = False, fan_valence4: 'bool' = False) -> 'CHILmesh'",
+    'tri2quad': "(domain: 'CHILmesh', can_remove_edges: 'bool' = True, parent: 'Optional[CHILmesh]' = None, aggressive: 'bool' = False, remove_boundary_tris: 'bool' = True, method: 'str' = 'quadmesh+', minimize_boundary_change: 'Optional[bool]' = None, point_insert: 'bool' = True, refuse_boundary_merge: 'bool' = False, fan_valence4: 'bool' = False, convex_quads: 'bool' = True) -> 'CHILmesh'",
     'post_process': "(mesh: 'CHILmesh', can_remove_edges: 'bool' = True, n_smooth_iter: 'int' = 3, max_outer_iter: 'int' = 5, max_inner_iter: 'int' = 5, repair: 'bool' = False, truss_smooth: 'bool' = False, truss_fh=None, preserve_boundary: 'bool' = False, protected_points=None) -> 'CHILmesh'",
     'fem_smoother': "(mesh: 'CHILmesh', n_iter: 'int' = 3, method: 'str' = 'fem') -> 'CHILmesh'",
     'compute_quality_stats': "(mesh: 'CHILmesh') -> 'dict'",

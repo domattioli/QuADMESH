@@ -189,7 +189,7 @@ edgeInsertion.m:L225-L234).
 | 30 | pathRewind.m:L85-L144 | pathRewind not ported. | documented, not fixed |
 | 31 | PathsOnOV.m:L412, L432 | No "last junction lone-node candidate" rule in later paths. | documented, not fixed |
 | 32 | PathsOnOV.m:L677 | No lone-node restriction on non-junction neighbours in later paths. | documented, not fixed |
-| 36 | Tri2QuadRoutine.m:L28 | Merges in selection order, but skips a merge with a corner >= 177 deg (#108). | deliberate |
+| 36 | Tri2QuadRoutine.m:L28 | Merges in selection order, but skips a merge with a corner >= 177 deg (#108). The angle is unsigned (0 to 180 deg), so a merge with a reflex corner of more than 183 deg passes and gives a dart, as in MATLAB, which has no shape test. The darts are one of the two sources of non-convex quads in the sweep output; the other is the boundary bisection of item 45. Measured on 79 meshes (1565 non-convex of 40901 quads): 921 straight corners from item 45, 296 darts from this merge, 348 darts from the merge of item 39; 1071 in layer 0, 494 in the layers inside. No other step makes any. After the sweep `convexify.convexify_arrays` re-cuts every such quad (not in MATLAB); `convex_quads=False` skips that and gives the plain sweep output. | deliberate |
 | 37 | mergeTrianglesFun.m:L36 | Quad order is [apex_a, s0, apex_b, s1] (CCW), so only the start corner differs. | deliberate |
 | 39 | Tri2QuadRoutine.m:L36-L37 | Leftovers are re-paired by `match_layer_heuristic` (thesis T1/T2) before routing. | deliberate |
 | 40 | removeTrianglesFun.m:L12-L16 | `onMeshBoundary` is `li == 0`; the stale-nLayers guard is not ported. | deliberate |
