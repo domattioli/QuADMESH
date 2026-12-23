@@ -224,10 +224,9 @@ def test_public_rebuilders_return_layers(step):
 
 
 def test_no_collapse_possible_still_returns_complete_mesh():
-    """One flat quad with all four vertices on the boundary: every candidate
-    collapse is refused, so no later step completes the mesh."""
-    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [1, 1, 0]], dtype=float)
-    mesh = CHILmesh(np.array([[0, 1, 2, 3]]), pts, grid_name="q")
+    """Every candidate collapse is pinned: the rebuilt mesh has all its
+    vertices, so no later step completes it."""
+    mesh = _with_flat_boundary_quad()
     out = cleanup_boundary_quads(mesh, protected_points=mesh.points[:, :2])
     assert out.n_elems == mesh.n_elems
     _assert_fresh_layers(out)

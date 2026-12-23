@@ -232,7 +232,7 @@ def _merge_options(
        would change by more than ``max_change``.
     2. Python only: the opposing vertex onto the flat corner. No boundary
        vertex is lost and the domain outline does not change, but the opposing
-       vertex becomes a boundary vertex.
+       vertex becomes a boundary vertex. Not possible when it is protected.
 
     Only the first form with the flat corner kept is what MATLAB does. The
     caller applies the others only where they raise the worst corner.
@@ -244,7 +244,7 @@ def _merge_options(
         keep = fixed[0] if fixed else corner
         if _outline_change(keep, corner, (side1, side2), around, pts) <= max_change:
             options.append((keep, tuple(v for v in trio if v != keep)))
-    if opposing not in around:
+    if opposing not in around and not pinned[opposing]:
         options.append((corner, (opposing,)))
     return options
 
