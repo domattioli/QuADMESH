@@ -123,7 +123,7 @@ def _assert_fresh_layers(mesh):
     assert mesh.n_layers == want.n_layers > 0
     for key in LAYER_KEYS:
         assert len(mesh.layers[key]) == mesh.n_layers
-        for got, exp in zip(mesh.layers[key], want.layers[key]):
+        for got, exp in zip(mesh.layers[key], want.layers[key], strict=True):
             np.testing.assert_array_equal(got, exp)
 
 

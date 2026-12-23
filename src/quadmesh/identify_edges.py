@@ -294,7 +294,7 @@ def _index_boundary_edges(
     """
     by_pair: Dict[Tuple[int, int], int] = {}
     first_at: Dict[int, int] = {}
-    for eid, (a, b) in zip(b_edges.tolist(), b_e2v.tolist()):
+    for eid, (a, b) in zip(b_edges.tolist(), b_e2v.tolist(), strict=True):
         by_pair.setdefault((a, b) if a <= b else (b, a), eid)
         first_at.setdefault(a, eid)
         first_at.setdefault(b, eid)
