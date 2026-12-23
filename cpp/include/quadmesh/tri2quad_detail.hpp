@@ -126,7 +126,8 @@ enum class Route { Handled, Refused, Unchanged };
 
 // SweepContext: live topology of the per-layer sweep. `dom` plays the role
 // of the mutated Python domain: points, rows (retired rows are [0,0,0,-1]),
-// layers (private copy) and adjacency (rebuilt by sync()).
+// layers (private copy) and adjacency (rebuilt by sync()). The opt-in
+// valence-4 fan (fan_valence4) of the Python class is not ported.
 class SweepContext {
 public:
     static constexpr int MAX_FAN = 64;
@@ -147,14 +148,45 @@ public:
     bool is_ring_vert(int v) const;
     void sync();
     std::optional<bool> route(int r, bool refuse_boundary_merge);  // nullopt = unchanged
+    // Last resort of route(): MATLAB edgeInsertion CASE 1 / 2 without an angle
+    // gate. False when every candidate would invert or fold an element.
+    bool close_by_insertion(int r);
 
 private:
     using El = std::pair<char, int>;  // 'q' quad index, 't' tri row
+    using Shape = std::pair<char, std::vector<int>>;  // element kind, vertices
+    static constexpr int NEW = -1;  // placeholder id of the vertex a plan adds
+
+    // Outer triangles around a ring vertex b: rows[i] = (b, w[i], w[i+1]).
+    struct Sector {
+        std::vector<int> rows, w;
+    };
+    // One valid way to close a leftover triangle.
+    struct Plan {
+        bool is_bisect = false;
+        int r = -1;
+        Tri3 tri{-1, -1, -1};  // (a, b, c) of a bisection, (b, p, q) of a split
+        char side = 'A';
+        int s = -1;
+        std::vector<El> elems;
+        std::optional<int> outer_row;
+        XY pn{0.0, 0.0};
+        std::optional<XY> pb;  // new position of b (close_by_insertion only)
+        std::optional<Sector> sector;
+        std::vector<Tri3> fresh;  // outer triangles after the split, NEW = new vertex
+        double worst = 0.0;
+        double cost = 0.0;
+        int pref = 0;
+        bool guard = true;
+        bool convex = true;
+    };
+
     Mesh& d_;
     WorkingMesh& w_;
     std::unordered_set<int>& consumed_;
     std::unordered_set<int>& refused_;
     TieLog* log_;
+    std::unordered_set<int> orig_bdy_verts_;  // never moved
     std::unordered_map<int, std::pair<int, char>> elem_layer_;  // 'O' or 'I'
     std::unordered_map<int, std::set<int>> v2t_;
 
@@ -162,16 +194,35 @@ private:
     std::vector<int> outer_tris_on_edge(int u, int v) const;
     std::vector<int> elem_verts(const El& el) const;
     std::vector<El> elems_on_edge(int u, int v) const;
+    std::vector<XY> poly(const std::vector<int>& verts) const;
     void set_row(int r, const Tri3& v);
     void retire_tri(int r);
     void replace_vertex(const El& el, int old_v, int new_v);
+    Tri3 ccw(const Tri3& t) const;
+    void write_tri(int r, const Tri3& t);
+    int append_tri(const Tri3& t);
+    void set_kind(int r, int li, char kind);  // 'O', 'I' or 0 (no list)
+    int shadow_split(int r, const Tri3& t1, const Tri3& t2);
     int split_outer(int r, int x, int y, int m);
     void split_ring_edge(int x, int y, int m, std::optional<int> outer_row);
+    void ring_vertex_lists(int m);
+    double valence_target(int v) const;
+    double valence_cost(const std::vector<Shape>& removed, const std::vector<Shape>& added,
+                        bool new_on_bdy) const;
+    static const Plan* pick(const std::vector<Plan>& plans);
     std::pair<bool, std::optional<int>> ring_target(int x, int y) const;
-    std::optional<XY> bisect_point(int a, int b, int c, std::optional<int> outer_row) const;
-    bool bisect(int r, int a, int b, int c, bool flat_ok = false);
+    std::optional<std::pair<XY, double>> bisect_point(int a, int b, int c,
+                                                      std::optional<int> outer_row) const;
+    std::optional<Plan> bisect_plan(int r, int a, int b, int c, bool flat_ok = false) const;
+    void apply_bisect(const Plan& plan);
     std::optional<std::pair<int, std::vector<El>>> fan(int r, int b, int start) const;
-    bool vertex_split(int r, int b, int p, int q);
+    std::optional<Sector> outer_sector(int b, int s, int t1) const;
+    std::set<int> outer_ring_verts(const Sector& sec, int* layer) const;
+    void vertex_split_plans(int r, int b, int p, int q, std::vector<Plan>& plans) const;
+    void apply_vertex_split(const Plan& plan);
+    std::vector<El> star(int v) const;
+    bool b_fixed(int b, int s_np, std::optional<int> s_mv) const;
+    void insertion_plans(int r, int b, int p, int q, std::vector<Plan>& plans) const;
 };
 
 // Non-sweep removeTrianglesFun ops on a domain mesh with adjacency (Python
