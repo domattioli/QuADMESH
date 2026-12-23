@@ -12,8 +12,9 @@ the merges and routes remaining tris through edge-insertion/bisection/removal.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import List
+from typing import Dict, List, Tuple
 
 import numpy as np
 
@@ -72,15 +73,9 @@ def identify_edges_in_layer(domain: CHILmesh, layer_idx: int) -> LayerEdgeSelect
             removed_edge_ids=np.empty(0, dtype=int),
         )
 
-    # Sub-mesh defined over layer's elements (uses parent's points list).
-    # Pass domain.points directly (read-only in sub_mesh) to avoid a large copy.
-    sub_conn = domain.connectivity_list[elem_ids]
-    sub_mesh = CHILmesh(
-        sub_conn,
-        domain.points,
-        compute_layers=False,
-        compute_adjacencies=True,
-    )
+    # Sub-mesh defined over layer's elements (uses parent's points list and
+    # parent vertex numbering).
+    sub_mesh = _layer_sub_mesh(domain, elem_ids)
 
     ov_global = np.asarray(layers["OV"][layer_idx], dtype=int)
     iv_global = np.asarray(layers["IV"][layer_idx], dtype=int)
@@ -163,6 +158,8 @@ def identify_edges_in_layer(domain: CHILmesh, layer_idx: int) -> LayerEdgeSelect
     if b_edges.size:
         b_edge_bool[b_edges[b_edges < n_sub_edges]] = True
 
+    by_pair, first_at = _index_boundary_edges(b_edges, b_e2v)
+
     for path in rotated_paths:
         if path.size < 2:
             continue
@@ -170,7 +167,7 @@ def identify_edges_in_layer(domain: CHILmesh, layer_idx: int) -> LayerEdgeSelect
         path_wrap = np.concatenate([[path[-1]], path, [path[0]]])
 
         # Seed up-edge: the boundary edge linking path_wrap[0] and path_wrap[1].
-        up_edge = _find_boundary_edge(b_edges, b_e2v, int(path_wrap[0]), int(path_wrap[1]))
+        up_edge = _find_boundary_edge(by_pair, first_at, int(path_wrap[0]), int(path_wrap[1]))
 
         for k in range(1, len(path_wrap) - 1):
             cur_v = int(path_wrap[k])
@@ -181,7 +178,7 @@ def identify_edges_in_layer(domain: CHILmesh, layer_idx: int) -> LayerEdgeSelect
                 continue
 
             # Down-edge: boundary edge from cur_v toward nxt_v.
-            down_edge = _find_boundary_edge(b_edges, b_e2v, cur_v, nxt_v)
+            down_edge = _find_boundary_edge(by_pair, first_at, cur_v, nxt_v)
 
             if up_edge < 0 or down_edge < 0:
                 up_edge = down_edge
@@ -240,18 +237,76 @@ def identify_edges_in_layer(domain: CHILmesh, layer_idx: int) -> LayerEdgeSelect
     )
 
 
+def _layer_sub_mesh(domain: CHILmesh, elem_ids: np.ndarray) -> CHILmesh:
+    """CHILmesh of ``elem_ids`` in parent vertex numbering, at layer-sized cost.
+
+    ``CHILmesh(rows, domain.points)`` would allocate one set per parent vertex
+    for each of its two vertex tables, so a sweep over all layers costs
+    O(layers * vertices), plus the garbage-collector passes those sets trigger
+    (issue #137). The adjacency is therefore built on the layer's own vertices,
+    renumbered in increasing order, and the vertex ids are mapped back. Edge
+    ids follow the first encounter in the rows and edges are stored as
+    ``(min, max)``, so an order-preserving renumbering changes neither.
+
+    ``Vert2Edge`` and ``Vert2Elem`` hold the layer's vertices only; any other
+    vertex reads as an empty set. ``EdgeMap`` is dropped because its keys are
+    the temporary ids. Layers and spatial indices are not computed.
+    """
+    rows = domain.connectivity_list[elem_ids]
+    real = rows >= 0  # -1 is padding, not a vertex
+    verts = np.unique(rows[real]).astype(np.int64)
+    sub_mesh = CHILmesh(
+        np.where(real, np.searchsorted(verts, rows), -1),
+        domain.points[verts],
+        compute_layers=False,
+        compute_adjacencies=True,
+        build_spatial_indices=False,
+        validate=False,
+    )
+
+    conn = sub_mesh.connectivity_list  # the constructor may have flipped rows
+    conn = np.where(conn >= 0, verts[conn], -1).astype(rows.dtype)
+    sub_mesh.connectivity_list = conn
+    sub_mesh.points = domain.points  # shared, read-only here
+    sub_mesh.n_verts = domain.points.shape[0]
+    adj = sub_mesh.adjacencies
+    del adj["EdgeMap"]
+    adj["Elem2Vert"] = conn
+    adj["Edge2Vert"] = verts[adj["Edge2Vert"]]
+    for key in ("Vert2Edge", "Vert2Elem"):
+        local = adj[key]
+        adj[key] = defaultdict(set, ((v, local[i]) for i, v in enumerate(verts.tolist())))
+    return sub_mesh
+
+
+def _index_boundary_edges(
+    b_edges: np.ndarray, b_e2v: np.ndarray
+) -> Tuple[Dict[Tuple[int, int], int], Dict[int, int]]:
+    """Index a layer's boundary edges by vertex pair and by single vertex.
+
+    Built once per layer so that each lookup along a path is O(1). Scanning
+    all boundary edges for every path vertex is quadratic in the ring length,
+    and on a coastline layer the ring is the whole boundary (issue #137).
+
+    Returns ``(by_pair, first_at)``: ``by_pair[(min, max)]`` is the edge that
+    joins two vertices; ``first_at[v]`` is the first edge, in ``b_edges``
+    order, that touches ``v``.
+    """
+    by_pair: Dict[Tuple[int, int], int] = {}
+    first_at: Dict[int, int] = {}
+    for eid, (a, b) in zip(b_edges.tolist(), b_e2v.tolist()):
+        by_pair.setdefault((a, b) if a <= b else (b, a), eid)
+        first_at.setdefault(a, eid)
+        first_at.setdefault(b, eid)
+    return by_pair, first_at
+
+
 def _find_boundary_edge(
-    b_edges: np.ndarray, b_e2v: np.ndarray, u: int, v: int
+    by_pair: Dict[Tuple[int, int], int], first_at: Dict[int, int], u: int, v: int
 ) -> int:
     """Return boundary edge ID joining verts ``u`` and ``v``. ``-1`` if none."""
-    if b_edges.size == 0:
-        return -1
-    hits = np.where(
-        ((b_e2v[:, 0] == u) & (b_e2v[:, 1] == v))
-        | ((b_e2v[:, 0] == v) & (b_e2v[:, 1] == u))
-    )[0]
-    if hits.size:
-        return int(b_edges[hits[0]])
+    eid = by_pair.get((u, v) if u <= v else (v, u))
+    if eid is not None:
+        return eid
     # Fall-back: edge with one endpoint matching (handles pinch verts).
-    one = np.where((b_e2v[:, 0] == u) | (b_e2v[:, 1] == u))[0]
-    return int(b_edges[one[0]]) if one.size else -1
+    return first_at.get(u, -1)
