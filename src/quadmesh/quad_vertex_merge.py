@@ -23,8 +23,11 @@ from chilmesh import CHILmesh
 from .remove_unused import remove_unused_vertices
 
 
-def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
-    """One pass of QVM. Caller may loop until no eligible diagonals remain."""
+def quad_vertex_merge(mesh: CHILmesh, compute_layers: bool = True) -> CHILmesh:
+    """One pass of QVM. Caller may loop until no eligible diagonals remain.
+
+    ``compute_layers=False`` skips the layer peel of a rebuilt mesh.
+    """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh
 
@@ -80,5 +83,10 @@ def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
         to_delete[elem_id] = True
 
     new_rows = new_rows[~to_delete]
-    out = CHILmesh(new_rows, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None))
-    return remove_unused_vertices(out)
+    # A merge always strands its dropped vertex, so remove_unused_vertices
+    # rebuilds ``out``: it needs no layers, adjacency or KD-trees (#137).
+    whole = not to_delete.any()
+    out = CHILmesh(new_rows, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None),
+                   compute_layers=compute_layers and whole, compute_adjacencies=whole,
+                   build_spatial_indices=whole)
+    return remove_unused_vertices(out, compute_layers=compute_layers)

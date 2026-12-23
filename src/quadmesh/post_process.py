@@ -332,6 +332,7 @@ def post_process_routine(
         protected_points = boundary_points(mesh)
     if not preserve_boundary:
         protected_points = None
+    source = mesh
     outer = 0
     n_elems_prev = mesh.n_elems
     while outer < max_outer_iter:
@@ -340,15 +341,15 @@ def post_process_routine(
         while inner < max_inner_iter:
             inner += 1
             n_before = mesh.n_elems
-            mesh = doublet_collapse(mesh)
-            mesh = quad_vertex_merge(mesh)
+            mesh = doublet_collapse(mesh, compute_layers=False)
+            mesh = quad_vertex_merge(mesh, compute_layers=False)
             if mesh.n_elems >= n_before:
                 break
 
         if getattr(mesh, "type", None) != "Mixed-Element":
             mesh = cleanup_boundary_quads(
                 mesh, can_remove_edges=can_remove_edges,
-                protected_points=protected_points,
+                protected_points=protected_points, compute_layers=False,
             )
 
         if mesh.n_elems >= n_elems_prev:
@@ -368,11 +369,16 @@ def post_process_routine(
     _conn_fixed, _n_bt = _fix_bowties(_conn, mesh.points)
     if _n_bt:
         mesh = CHILmesh(
-            _conn_fixed, mesh.points, grid_name=getattr(mesh, "grid_name", None)
+            _conn_fixed, mesh.points, grid_name=getattr(mesh, "grid_name", None),
+            compute_layers=not repair, compute_adjacencies=True,
         )
 
     if repair:
         from .repair import repair_chilmesh
         mesh = repair_chilmesh(mesh)
 
+    # The rebuilds above skip the layer peel; the result needs it once (#137).
+    # The caller's own mesh is returned as it came in, with or without layers.
+    if mesh is not source and mesh.n_layers == 0 and mesh.n_elems:
+        mesh.peel_layers()
     return mesh

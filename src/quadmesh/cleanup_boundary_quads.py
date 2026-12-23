@@ -136,7 +136,8 @@ def _protected_mask(mesh: CHILmesh, protected_points) -> np.ndarray:
 
 
 def cleanup_boundary_quads(
-    mesh: CHILmesh, can_remove_edges: bool = True, protected_points=None
+    mesh: CHILmesh, can_remove_edges: bool = True, protected_points=None,
+    compute_layers: bool = True,
 ) -> CHILmesh:
     """Single pass. Loop caller until stable.
 
@@ -147,6 +148,7 @@ def cleanup_boundary_quads(
         protected_points: Optional (n, 2) coordinates. A collapse that would
             delete a vertex at one of these points, or a shift that would
             move one, is skipped. Default None (MATLAB-faithful: no pinning).
+        compute_layers: False skips the layer peel of a rebuilt mesh.
     """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh
@@ -195,8 +197,14 @@ def cleanup_boundary_quads(
             new_rows[new_rows == side2] = corner
             deleted[elem_id] = True
         new_rows = new_rows[~deleted]
-        out = CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None))
-        return remove_unused_vertices(out)
+        # A collapse always strands its side vertices, so remove_unused_vertices
+        # rebuilds ``out``: it needs no layers, adjacency or KD-trees (#137).
+        # With no element left there is nothing to rebuild from.
+        whole = deleted.all() or not deleted.any()
+        out = CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None),
+                       compute_layers=compute_layers and whole, compute_adjacencies=whole,
+                       build_spatial_indices=whole)
+        return remove_unused_vertices(out, compute_layers=compute_layers)
     else:
         # Shift: move corner toward opposing until angle <= target.
         for elem_id, corner, opposing, ci, verts, p_prev, p_next in bad:
@@ -205,4 +213,5 @@ def cleanup_boundary_quads(
             new_pts[corner] = _shift_to_target_angle(
                 mesh.points[corner], p_prev, p_next, mesh.points[opposing]
             )
-        return CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None))
+        return CHILmesh(new_rows, new_pts, grid_name=getattr(mesh, "grid_name", None),
+                        compute_layers=compute_layers, compute_adjacencies=True)
