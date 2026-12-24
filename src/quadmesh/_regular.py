@@ -29,7 +29,7 @@ from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
 from .cleanup_boundary_quads import vertices_at
-from .convexify import _INSET, _PAIRS, _clockwise, _splits, _stars
+from .convexify import _INSET, _clockwise, _splits, _stars
 
 # Longest strip that is tried, in quads, and how many strips per start vertex.
 MAX_STRIP = 14
@@ -53,8 +53,9 @@ WALK_LOSS = 4.0
 
 # Weights of the cost, in units of one vertex with a valence of 3 or 5.
 LOW, SHORT, LONG, MIDDLE = 20.0, 5.0, 3.0, 3.0
-# ``LOW`` at the end, when the flat quads that are left must go.
-LAST_LOW = 100.0
+# ``LOW`` at the end, when the flat quads that are left must go, and the longest row of
+# new vertices behind the outline that may help there.
+LAST_LOW, ROW = 100.0, 4
 
 Row = Tuple[int, ...]
 Place = Tuple[float, float]
@@ -715,6 +716,16 @@ def _walks(net: QuadNet) -> int:
     return n
 
 
+@lru_cache(maxsize=None)
+def _rows_behind(n: int, k: int) -> Tuple[Tuple[Row, ...], ...]:
+    """Cuts of an ``n``-gon with a row of ``k`` new vertices, one behind each of its
+    vertices 1 to ``k``, so that each of these gets two quads."""
+    new = list(range(n, n + k))
+    row = [(0, 1, n, n - 1), *((v, v + 1, n + v, n + v - 1) for v in range(1, k)), (k, k + 1, k + 2, new[-1])]
+    ids = new + list(range(k + 2, n))
+    return tuple((*row, *(tuple(ids[v] for v in c) for c in cells)) for cells in _splits(len(ids)))
+
+
 def _with_new(net: QuadNet, rows, loop: Row, cells, n_new: int, least: float) -> Optional[_Change]:
     """The change that cuts the patch ``rows`` with the outline ``loop`` into ``cells``;
     ids from ``len(loop)`` are new vertices, placed between their neighbours."""
@@ -730,7 +741,8 @@ def _with_new(net: QuadNet, rows, loop: Row, cells, n_new: int, least: float) ->
 
 def _open_flats(net: QuadNet) -> int:
     """Give each vertex of the outline that has one flat quad a second one, also when
-    that takes new vertices: two in a patch of two quads, or four in the quad."""
+    that takes new vertices: a row of them in a patch of two or three quads, or four
+    in the quad."""
     net.low = LAST_LOW
     net.price.clear()
     n = 0
@@ -739,10 +751,19 @@ def _open_flats(net: QuadNet) -> int:
             continue
         (r,) = net.at[v]
         best = _best_step(net, v, LEAST)
-        for group in _patches(net, v, 2):
+        for group in _patches(net, v, 3):
             for rows, loop, _ in group:
-                for cells in _PAIRS:
-                    best = _with_new(net, rows, loop, cells, 2, LEAST if best is None else best.gain) or best
+                m = len(loop)
+                for turn in range(m):
+                    turned = loop[turn:] + loop[:turn]
+                    for k in range(1, min(ROW, m - 3) + 1):  # the row is behind turned[1:k + 1]
+                        if k > 1 and net.ahead.get(turned[k - 1]) != turned[k]:
+                            break
+                        if v not in turned[1:k + 1]:
+                            continue
+                        for cells in _rows_behind(m, k):
+                            best = _with_new(net, rows, turned, cells, k,
+                                             LEAST if best is None else best.gain) or best
         k = net.rows[r].index(v)
         loop = net.rows[r][k:] + net.rows[r][:k]
         best = _with_new(net, (r,), loop, _INSET, 4, LEAST if best is None else best.gain) or best
