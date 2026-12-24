@@ -1,7 +1,4 @@
-"""Mesh element validity entry point (spec 007).
-
-Not public chilmesh API. See issue #142.
-"""
+"""Mesh element validity entry point."""
 from __future__ import annotations
 
 import time
@@ -48,7 +45,7 @@ def _resolve_layer_trigger(mesh: Any):
 
     Tries the version-tolerant name chain in `_LAYER_TRIGGER_NAMES`; both
     `peel_layers()` and `_peel()` populate `mesh.layers` in place, so either
-    satisfies the FR-007 auto-trigger. Returns None when no name resolves.
+    will do. Returns None when no name resolves.
     """
     for name in _LAYER_TRIGGER_NAMES:
         trigger = getattr(mesh, name, None)
@@ -82,7 +79,7 @@ def _boundary_layer_elements(
                     InformationalNote(
                         "LAYERS_AUTO_TRIGGERED",
                         (),
-                        "validator triggered CHILmesh layer decomposition (peel_layers) for FR-007",
+                        "validator triggered CHILmesh layer decomposition (peel_layers)",
                     )
                 )
             except Exception as exc:  # pragma: no cover
@@ -255,30 +252,28 @@ def validate_mesh_elements(
     tol: float | None = None,
     forbid_interior_triangles: bool = True,
 ) -> MeshValidityReport:
-    """Verify mesh element validity per spec 007.
+    """Check that the elements of ``mesh`` form a valid mesh.
 
     Every check uses x and y only; z is a depth and bends no element.
 
     An interior triangle is a triangle without a domain-boundary edge (an edge
-    used by exactly one element), as in ``AGENTS.md``. A hole or a lost
-    boundary vertex cannot be seen without the input mesh and is not reported.
-    ``README.md`` in this package lists every category.
+    used by exactly one element). A hole or a lost boundary vertex cannot be seen
+    without the input mesh and is not reported. ``README.md`` in this package lists
+    every category.
 
     Args:
-        mesh: A CHILmesh instance (or duck-typed equivalent: exposes
-            ``connectivity_list``, ``points``, ``layers``). Layers are
-            computed in place when the mesh has none and interior triangles
-            are forbidden.
-        tol: Override for the absolute geometric tolerance, a length in the
-            unit of the coordinates: an overlap this shallow, an element this
-            thin or a z-range this small is ignored. If ``None``, uses
-            ``1e-12 * bbox_diag`` floored at ``1e-15``.
+        mesh: A CHILmesh or any object with ``connectivity_list`` and ``points``.
+            If its ``layers`` are empty and interior triangles are forbidden, they
+            are computed in place.
+        tol: Absolute tolerance, a length in the unit of the coordinates: an
+            overlap this shallow, an element this thin or a z-range this small is
+            ignored. Default: ``1e-12 * bbox_diag``, at least ``1e-15``.
         forbid_interior_triangles: Report INTERIOR_TRIANGLE_FORBIDDEN and
             INTERIOR_LAYER_TRIANGLE_FORBIDDEN. Turn it off for a triangle mesh
             or a mixed mesh, where such triangles are wanted.
 
     Returns:
-        :class:`MeshValidityReport`. ``ok`` is True iff no violations.
+        :class:`MeshValidityReport`. ``ok`` is True when there is no violation.
     """
     t0 = time.perf_counter()
     violations: list[Violation] = []
@@ -389,7 +384,7 @@ def validate_mesh_elements(
 
 
 def format_failures(report: MeshValidityReport, cap_per_category: int = 10) -> str:
-    """Build pytest-friendly assertion message aggregating all violation categories."""
+    """The violations of ``report`` as text, by category, for an assertion message."""
     if report.ok:
         return "report.ok == True"
     by_cat: dict[str, list[Violation]] = {}

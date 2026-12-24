@@ -1,4 +1,4 @@
-"""Geometric predicates for mesh-element validation (spec 007).
+"""Geometric predicates for the element checks.
 
 All predicates take an explicit ``tol`` and use a robust orientation sign.
 """
@@ -17,7 +17,7 @@ def bbox_diag(points_xy: np.ndarray) -> float:
 
 
 def effective_tol(points_xy: np.ndarray, tol_override: float | None) -> float:
-    """Spec FR-013: 1e-12 * bbox_diag (floored at 1e-15)."""
+    """``tol_override``, or 1e-12 times the diagonal of the bounding box, at least 1e-15."""
     if tol_override is not None:
         return float(tol_override)
     return max(1e-15, 1e-12 * bbox_diag(points_xy))

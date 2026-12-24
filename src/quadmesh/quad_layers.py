@@ -1,11 +1,6 @@
 """Quad-ready triangle meshing by offset layers (prototype).
 
-Moved from ADMESH (``admesh.quad_layers``) on 2026-11-11. All
-quad-preparation code lives in QuADMESH. This module does not import
-ADMESH. It is a prototype and is not exported at package top level.
-
-Design from the 2026-11-02 consensus debate (Remacle et al. 2013 L-inf
-frontal idea, adapted to a truss):
+After the L-inf frontal method of Remacle et al. 2013, adapted to a truss:
 
 1. Boundary pre-pass: split each loop at corners, resample every segment by
    the integral of ds/h, force an even node count per loop, pin everything.
@@ -18,14 +13,12 @@ frontal idea, adapted to a truss):
    they are projected back onto their own level set, so ring counts and
    parity cannot change.  Topology is frozen for the last iterations.
 
-Prototype status: works on simply connected domains given as one simple
-polyline loop with explicit corner indices.  Holes are not supported.  The
+It works on simply connected domains given as one simple polyline loop with
+explicit corner indices.  Holes are not supported.  The
 medial band (where fronts from two sides meet) gets no special treatment
 beyond stopping at the last full level.  Input outside this scope raises
 ValueError; a run that does not end in a valid mesh of the domain raises
 RuntimeError.
-
-2D ``np.cross`` calls were replaced by ``_cross2`` for NumPy 2 compatibility.
 """
 from __future__ import annotations
 

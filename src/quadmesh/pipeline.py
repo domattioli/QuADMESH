@@ -15,11 +15,11 @@ from .tri2quad import tri2quad_routine
 
 
 class InteriorTriangleError(RuntimeError):
-    """QuADMESH+ output holds an interior triangle (operator ruling
-    2026-11-04: zero interior triangles is a hard rule).
+    """The output of ``run_pipeline`` holds an interior triangle: one without an edge
+    on the domain boundary.
 
     Attributes:
-        mesh: The offending output mesh, for inspection.
+        mesh: The output mesh, for inspection.
         rows: Row indices into ``mesh.connectivity_list`` of the interior
             triangles.
     """
@@ -48,10 +48,8 @@ class InteriorTriangleError(RuntimeError):
 def interior_triangle_rows(mesh: CHILmesh) -> list:
     """Rows of ``mesh`` that are interior triangles.
 
-    Same definition as ``tests/test_no_interior_tris.py``: a row with three
-    distinct vertices (a padded ``[a, b, c, c]`` row counts) none of whose
-    edges is a boundary edge, i.e. an edge used by exactly one element after
-    padding is removed.
+    Such a row has three distinct vertices (a padded ``[a, b, c, c]`` row counts)
+    and no boundary edge, i.e. no edge that only one element uses.
     """
     elems = []
     for row in np.asarray(mesh.connectivity_list):
@@ -153,46 +151,49 @@ def run_pipeline(
     preserve_boundary: bool = True,
     fan_valence4: bool = False,
 ) -> CHILmesh:
-    """Full create_quad_domain → tri2quad → post_process sweep.
+    """Convert a triangle mesh into a quad mesh: ``create_quad_domain``,
+    ``tri2quad_routine``, ``post_process_routine``.
 
     Args:
-        mesh: Input triangular CHILmesh.
-        polygon: Optional polygon mask for partial conversion.
-        can_remove_edges: Allow edge_removal + boundary-quad collapse.
-        n_smooth_iter: Iterations for the alternating angle/FEM smoother.
-        do_post_process: If False, skip post-process (raw tri2quad output).
-        max_outer_iter: Outer loop cap in post_process_routine.
-        max_inner_iter: Inner loop cap (doublet + QVM) in post_process_routine.
-        method: tri2quad pairing method — ``"quadmesh+"`` (default and only
-            method; ``"layered"`` mechanism alias). ``"matching"`` and
-            ``"faithful"`` removed per #46.
-        truss_smooth: If True, apply truss_smoother before fem_smoother.
-        truss_fh: Callable or None. Target edge length function for truss_smoother.
-        refuse_boundary_merge: pass-through to tri2quad_routine (#98 option A,
-            default OFF). Emit 2-3-boundary-edge leftover tris as boundary
-            triangles instead of degenerate quads.
+        mesh: Triangle mesh. It is not changed.
+        polygon: ``(N, 2)`` points or a list of such arrays. Only triangles with a
+            vertex inside are converted; the output does not hold the others.
+            Default: all.
+        can_remove_edges: True lets the boundary cleanup collapse quads, False does
+            not.
+        n_smooth_iter: 0 skips the FEM smoother and the last repair of poor corners.
+            The smoother needs one pass, so every other value gives the same mesh.
+        do_post_process: False returns the output of ``tri2quad_routine``.
+        max_outer_iter: Outer loop cap in ``post_process_routine``.
+        max_inner_iter: Inner loop cap (doublet collapse and quad-vertex merge).
+        method: ``"quadmesh+"`` or its alias ``"layered"``.
+        truss_smooth: If True, apply ``truss_smoother`` before the FEM smoother.
+        truss_fh: Callable or None. Target edge length for ``truss_smoother``.
+        refuse_boundary_merge: True leaves a leftover triangle with two or three
+            boundary edges as a triangle, so the output can be a mixed mesh.
         preserve_boundary: Keep every boundary vertex of the input mesh, so that
             coast and islands stay exactly as they are. With ``polygon`` the
-            outline of the selected part stays, its cut line included.
-            Boundary-quad cleanup skips collapses and shifts that would delete or
-            move such a vertex, and the sweep is evened out first. That step makes
-            the run take about two to three times as long, and about five times
-            when the triangle size changes very fast. It does not run with
-            ``fan_valence4``, ``refuse_boundary_merge``, ``max_outer_iter=0`` or
+            outline of the selected part stays, its cut line included. The layer
+            sweep is evened out before the cleanup, so the run takes about two to
+            five times as long, and longer when the triangle size changes very
+            fast. The step does not run with ``fan_valence4``,
+            ``refuse_boundary_merge``, ``max_outer_iter=0`` or
             ``do_post_process=False``; the vertices stay in these cases too.
-            False works like MATLAB: faster, and the cleanup may delete
-            boundary vertices.
-        fan_valence4: If True, close a leftover triangle on an interior ring
-            edge with a valence-4 fan instead of a plain bisect (#133).
-            Default False: output unchanged.
+            False works like MATLAB: faster, and the cleanup may delete boundary
+            vertices.
+        fan_valence4: True closes a leftover triangle on an interior ring edge with
+            a fan around a new vertex of valence 4, not with a split of the edge.
 
     Returns:
-        Final quad CHILmesh.
+        The quad mesh. A triangle at the boundary can stay where a new vertex has no
+        valid place; in our tests this happened only to meshes without layers.
 
     Raises:
-        InteriorTriangleError: the output has a triangle with no edge on
-            the domain boundary (``interior_triangle_rows``). Zero interior
-            triangles is a hard rule of QuADMESH+; there is no opt-out.
+        ValueError: ``mesh`` holds a quad or a triangle row that is padded another
+            way than ``[a, b, c, a]`` or ``[a, b, c, c]``, no triangle has a vertex
+            inside ``polygon``, or ``method`` is unknown.
+        InteriorTriangleError: the output has a triangle with no edge on the domain
+            boundary. This check cannot be switched off.
     """
     domain = create_quad_domain(mesh, polygon=polygon)
     protected = None

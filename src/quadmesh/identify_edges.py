@@ -1,13 +1,10 @@
-"""Identify interior edges to remove in a layer, merging tri pairs to quads.
+"""Select the triangle pairs of a layer that become quads.
 
-Port of MATLAB ``identifyEdgesFun_v2``. Walks each layer's outer-vertex path
-and flags interior edges for removal so the two tris sharing each flagged edge
-can be merged into a quad. At each path vertex, all interior edges between the
-up- and down-path boundary edges are taken; elem/edge flagging prevents any
-triangle from being merged twice.
-
-Outputs go to the caller (typically the tri2quad sweep), which then performs
-the merges and routes remaining tris through edge-insertion/bisection/removal.
+Port of MATLAB ``identifyEdgesFun_v2``. It walks each outer-vertex path of the
+layer. At each path vertex it takes all interior edges between the up- and
+down-path boundary edges; the two triangles at such an edge can be merged. No
+triangle is taken twice. The caller does the merges and closes the triangles that
+remain.
 """
 
 from __future__ import annotations
@@ -24,10 +21,10 @@ from chilmesh.layer_paths import paths_on_outer_vertices
 
 @dataclass
 class LayerEdgeSelection:
-    """Output of one layer's identify_edges pass.
+    """Result of ``identify_edges_in_layer``.
 
-    Fields are wrt the *subdomain* (a CHILmesh of just this layer's OE+IE
-    elements) unless noted.
+    Ids refer to the *sub-mesh* (a CHILmesh of this layer's OE and IE elements only)
+    unless noted.
     """
 
     sub_mesh: CHILmesh

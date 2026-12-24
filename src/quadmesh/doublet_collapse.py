@@ -1,12 +1,9 @@
 """Doublet collapse. Port of MATLAB DoubletCollapse.m.
 
-Removes interior valence-2 doublets. Two quads share three vertices around
-an interior vertex of valence 2; the two quads merge into one and that vertex
-is removed. Other concave quads are left unchanged. The MATLAB header says it
-collapses all concave quads; its code targets interior valence-2 vertices only.
-
-In MATLAB the test was: ``interior valence-2 vertex, both elems quads``.
-Output: collapsed mesh; the consumed vert ID added to ``removed_vert_ids``.
+A doublet is an interior vertex of valence 2 between two quads, which then share
+three vertices. The two quads become one and the vertex is removed. Other concave
+quads stay as they are. The MATLAB header says that it collapses all concave
+quads, but its code has the same limit.
 """
 
 from __future__ import annotations
@@ -32,9 +29,9 @@ def fuse_doublet(row_a, row_b, v: int) -> Optional[list[int]]:
     ``v`` and its two neighbours.
 
     The joined quad is the union of the pair, wherever ``v`` lies, so it needs
-    no quality guard. It can have a reflex corner (19 of 461 doublets on the
-    test corpus), but the two angles at ``v`` add up to 360 degrees, so the pair
-    it replaces always held a corner of at least 180 degrees. It is inverted or
+    no quality guard. It can have a reflex corner, but the two angles at ``v``
+    add up to 360 degrees, so the pair it replaces always held a corner of at
+    least 180 degrees. It is inverted or
     self-crossing only if one of the pair already was. The number of bad
     elements therefore never grows, and a reflex corner, unlike a doublet, can
     be repaired by moving vertices.
@@ -50,12 +47,11 @@ def fuse_doublet(row_a, row_b, v: int) -> Optional[list[int]]:
 def doublet_collapse(
     mesh: CHILmesh, compute_layers: bool = True, protected_points=None
 ) -> CHILmesh:
-    """Collapse every valence-2 interior vert whose two adjacent elems are quads.
+    """Remove every interior vertex of valence 2 between two quads.
 
-    Returns a new CHILmesh with affected pairs merged into single quads, and
-    unreferenced verts pruned. Returns ``mesh`` itself when there is no doublet.
-    ``compute_layers=False`` skips the layer peel of the new mesh. A doublet
-    whose vertex lies at one of the ``(n, 2)`` ``protected_points`` stays.
+    Returns a new mesh without the unused vertices, or ``mesh`` itself when there is
+    no doublet. ``compute_layers=False`` skips the layer peel of the new mesh. A
+    doublet whose vertex lies at one of the ``(n, 2)`` ``protected_points`` stays.
     """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh  # No quads, nothing to do.

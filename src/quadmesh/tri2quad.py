@@ -1,22 +1,10 @@
-"""Tri-to-quad routine.
+"""Convert a triangle mesh into a quad mesh. Port of MATLAB ``Tri2QuadRoutine.m``.
 
-Pairs adjacent triangles into quadrilaterals. The pairing is computed by a
-**global triangle-adjacency matching biased to saturate interior triangles**:
-every triangle whose three edges are all interior (a "interior triangle") is
-guaranteed to be matched, so it is merged into a quad rather than left behind.
-Because an odd triangle count forces at least one unmatched triangle, the bias
-steers that residue onto the domain boundary, where a leftover triangle is
-acceptable.
-
-This guarantees **zero interior residual triangles** after matching (verified
-across the canonical fixtures). Only adjacent tri *pairs* are merged — no new
-points are inserted — so the matched output is conforming by construction.
-
-The leftover boundary triangles are then eliminated by ``_remove_boundary_tris``
-(a port of the MATLAB QuADMESH+ ``removeTrianglesFun`` on-mesh-boundary path:
-edge removal for single-boundary-edge tris, truncation otherwise), making the
-final result **quad-pure** by default. Pass ``remove_boundary_tris=False`` to
-keep the quad-*dominant* matched output (padded boundary tris).
+The layer sweep goes from the innermost layer outward. In each layer it merges
+pairs of adjacent triangles into quads and closes every leftover triangle with a
+new vertex. A mesh without layers goes through the experimental global matcher
+(docs/algorithm.md, section 5). Later steps close the triangles that are still
+left and re-cut quads that are not strictly convex.
 """
 
 from __future__ import annotations
@@ -805,14 +793,12 @@ def fold_bridge_quads(
     quads: List[List[int]],
     flagged_edges: Set[Tuple[int, int]],
 ) -> List[int]:
-    """Indices of quads that bridge a fold seam (QuADMesh #33).
+    """Indices of the quads that bridge a fold seam.
 
-    A *fold-bridge quad* is a quadmesh+-matched quad whose diagonal (the merged
-    triangles' shared edge) is a **flagged edge** — an interior edge whose both
-    endpoints are inner vertices, marking where a self-folding layer's two
-    bordering strips meet (thesis p39 / Figure 4.1). The quadmesh+ matcher
-    forbids these merges (#31); this metric makes the defect class measurable
-    and regression-pinnable rather than relying on a bespoke per-test probe.
+    Such a quad was merged across a **flagged edge**: an interior edge whose both
+    endpoints are inner vertices of its layer. It marks where the two strips of a
+    self-folding layer meet (thesis p39, Figure 4.1). The matcher forbids these
+    merges.
 
     Args:
         quads: list of 4-vertex quads ``[q0, q1, q2, q3]`` (diagonals are
@@ -822,8 +808,7 @@ def fold_bridge_quads(
             returned by :func:`_sweep_pairs`.
 
     Returns:
-        Indices into ``quads`` of every quad whose either diagonal is flagged.
-        Empty list ⇒ no fold bridges (the faithful invariant).
+        Indices into ``quads`` of every quad with a flagged diagonal.
     """
     offenders: List[int] = []
     for idx, q in enumerate(quads):
@@ -1149,70 +1134,57 @@ def tri2quad_routine(
     fan_valence4: bool = False,
     convex_quads: bool = True,
 ) -> CHILmesh:
-    """Convert ``domain`` (triangular) into a quad CHILmesh.
+    """Convert the triangle mesh ``domain`` into a quad mesh.
 
-    Adjacent triangles are paired into quadrilaterals via interior-saturating
-    matching, guaranteeing zero interior residual triangles. The leftover
-    boundary triangles are then eliminated (``removeTrianglesFun`` port) so the
-    result is **quad-pure**: ``n_bdy == 1`` tris are squeezed out via edge
-    removal, ``n_bdy >= 2`` tris are truncated.
+    The output has no interior triangle (one without an edge on the domain
+    boundary); if one is left, a UserWarning says so. ``domain`` is not changed.
 
     Args:
-        domain: Triangular CHILmesh to convert. A four-column table is fine as
-            long as the last column repeats the first or the third vertex.
-        can_remove_edges: Allow boundary-edge collapse (squeeze) for ``n_bdy``
-            == 1 leftover tris. If False, those tris are dropped instead.
-        parent: Original parent mesh; only used to inherit ``grid_name``.
-        aggressive: Reserved; currently unused.
-        remove_boundary_tris: Eliminate leftover boundary triangles for a
-            quad-pure result (default). Set False to emit them as padded rows
-            (quad-dominant — the prior matching-only behaviour).
-        method: ``"quadmesh+"`` (default and only method) = the published
-            QuADMESH+ layer-ordered sweep (Ch 4 priority: innermost layer
-            first, IE before OE) + augmenting-path saturation — **zero
-            interior residual tris**, requires skeleton layers. ``"layered"``
-            is accepted as a mechanism-name alias. ``"faithful"`` and
-            ``"matching"`` were removed entirely per #46 (2026-06-12) and now
-            raise ``ValueError``.
-        minimize_boundary_change: prefer ops that do not alter ORIGINAL boundary
-            vertices when clearing residual boundary tris — drop (preserve a,b)
-            over squeeze (collapse, which moves+deletes them). ``None`` →
-            auto: True (preserve original boundary vertices).
-        point_insert: layered path only — clear remaining lone boundary tris by
-            pairing each with a neighbour quad + inserting an interior point →
-            two quads (quad-pure, every original vertex preserved). Default True.
-            Set False to leave them as residual tris (quad-dominant, higher
-            per-element quality; point placement is currently crude/centroid).
-        refuse_boundary_merge: opt-in (#98 option A, default OFF). When True,
-            leftover boundary tris with 2-3 domain-boundary edges are emitted as
-            boundary triangles (mixed tri/quad mesh) instead of being merged into
-            degenerate ~180-degree quads. Default OFF = byte-identical behavior.
-        fan_valence4: opt-in (#133, default OFF). Close a leftover tri on an
-            interior ring edge with a 3-triangle fan around a new node, and
-            steer the layer matcher so the node ends with valence 4.
-        convex_quads: re-cut every quad that is not strictly convex (#147, default
-            ON; see ``convexify.convexify_arrays``). The re-cut adds only
-            interior vertices and moves none. Set False for the output of the
-            layer sweep as it is, bit for bit, which holds quads with a straight
-            corner on the boundary and darts inside.
+        domain: Triangle mesh. If its table has four columns, the last one must
+            repeat the first or the third vertex.
+        can_remove_edges: Has an effect only with ``minimize_boundary_change=False``:
+            True collapses the boundary edge of a leftover triangle that has one
+            such edge, False cuts the triangle off.
+        parent: Mesh that gives the output its ``grid_name``. Default: ``domain``.
+        aggressive: Reserved, no effect.
+        remove_boundary_tris: False lets a leftover triangle stay at the boundary
+            where closing it takes a new vertex on a boundary edge, and turns
+            ``minimize_boundary_change=False`` off. Such triangles come from very
+            uneven meshes; most output does not change. To keep boundary triangles
+            of the layer sweep, use ``refuse_boundary_merge``.
+        method: ``"quadmesh+"`` or its alias ``"layered"``, the layer sweep.
+            ``"faithful"`` and ``"matching"`` were removed.
+        minimize_boundary_change: None or True keeps every boundary vertex of
+            ``domain``. False cuts leftover boundary triangles off or collapses
+            their boundary edge.
+        point_insert: Close a boundary triangle that is still left with one new
+            vertex inside and one on its boundary edge. False skips this step only:
+            the layer sweep and ``convex_quads`` add vertices too.
+        refuse_boundary_merge: True leaves a leftover triangle with two or three
+            boundary edges as a triangle, so the output can be a mixed mesh.
+        fan_valence4: True closes a leftover triangle on an interior ring edge with
+            three triangles around a new vertex, and pairs them so that the vertex
+            ends with valence 4.
+        convex_quads: Re-cut every quad that is not strictly convex
+            (``convexify.convexify_arrays``). This adds interior vertices and moves
+            none. False gives the output of the layer sweep, which has quads with a
+            straight corner on the boundary and quads with a reflex corner inside.
+
+    Returns:
+        A new CHILmesh. A triangle in it is a row ``[a, b, c, c]``.
 
     Raises:
-        ValueError: ``domain`` holds a quadrilateral or a triangle that is
-            padded another way than ``[a, b, c, a]`` or ``[a, b, c, c]``, or
-            ``method`` is unknown.
+        ValueError: ``domain`` holds a quad or a triangle row that is padded another
+            way than ``[a, b, c, a]`` or ``[a, b, c, c]``, or ``method`` is unknown.
 
     Warns:
+        UserWarning: ``domain`` has no layers (``compute_layers=False``), so the
+            experimental global matcher runs and not the layer sweep.
+        UserWarning: the output holds interior triangles; the message has their
+            number.
         RuntimeWarning: ``convex_quads`` is on and some quads could not be made
             strictly convex. That happens only for a quad whose outline crosses
             or touches itself, or is extremely thin.
-        UserWarning: ``domain`` has no layers (``compute_layers=False``), so the
-            experimental global matcher runs and not the layer sweep.
-        UserWarning: the output holds interior triangles. The message gives the
-            number. No test mesh gives this warning.
-
-    Returns:
-        A new CHILmesh of quads (quad-pure by default), or quads plus residual
-        boundary triangles (padded) when ``remove_boundary_tris`` is False.
     """
     _require_triangles(np.asarray(domain.connectivity_list))
 
@@ -1229,8 +1201,7 @@ def tri2quad_routine(
 
     if method in ("faithful", "matching"):
         raise ValueError(
-            f"method={method!r} was removed (QuADMesh#46, 2026-06-12); "
-            "use 'quadmesh+' (the published QuADMESH+ layer-ordered sweep)"
+            f"method={method!r} was removed; use 'quadmesh+'"
         )
 
     if method == "layered":

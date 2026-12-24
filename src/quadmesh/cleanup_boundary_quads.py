@@ -1,10 +1,12 @@
 """Boundary-quad cleanup. Port of MATLAB CleanupBoundaryQuads_v2.m.
 
-Two modes:
-  collapse (can_remove_edges=True):  merge side verts into corner; delete bad quad. MATLAB subroutineCleanupBoundaryQuads.
-  shift    (can_remove_edges=False): move corner vert inward to reduce angle. v0.2 addition (MATLAB never implemented).
+A bad quad has two adjacent boundary edges with an angle over 134 degrees between
+them. Two modes:
 
-Bad quad: two adjacent boundary edges whose shared corner has angle > 134 deg.
+  collapse (can_remove_edges=True):  merge the side vertices into the corner and
+      delete the quad (MATLAB subroutineCleanupBoundaryQuads).
+  shift    (can_remove_edges=False): move the corner vertex inward to reduce the
+      angle (not in MATLAB).
 
 Both modes only apply a change that keeps the mesh valid (MATLAB has no such
 check, see docs/MAPPING.md item 82). A collapse never folds a neighbour,
@@ -367,15 +369,14 @@ def cleanup_boundary_quads(
     mesh: CHILmesh, can_remove_edges: bool = True, protected_points=None,
     compute_layers: bool = True,
 ) -> CHILmesh:
-    """Single pass. Loop caller until stable.
+    """One pass over the bad boundary quads. Repeat it until nothing changes.
 
     Args:
-        mesh: Quad (or padded-tri) CHILmesh.
-        can_remove_edges: True -> collapse mode (MATLAB-faithful).
-                          False -> shift mode (v0.2, Python-only).
+        mesh: Quad (or mixed) CHILmesh.
+        can_remove_edges: True collapses quads (MATLAB), False shifts the corner.
         protected_points: Optional (n, 2) coordinates. A collapse that would
             delete a vertex at one of these points, or a shift that would
-            move one, is skipped. Default None (MATLAB-faithful: no pinning).
+            move one, is skipped. Default None, as in MATLAB.
         compute_layers: False skips the layer peel of a rebuilt mesh.
     """
     if mesh.connectivity_list.shape[1] != 4:

@@ -1,4 +1,4 @@
-"""quadmesh-bench console script (contracts/cli-and-results.md)."""
+"""The ``quadmesh-bench`` command."""
 from __future__ import annotations
 
 import argparse
@@ -46,9 +46,9 @@ def _list(adapters, disabled) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="quadmesh-bench", description="Compare tri-to-quad meshers.")
+    ap = argparse.ArgumentParser(prog="quadmesh-bench", description="Compare triangle-to-quad methods.")
     ap.add_argument("mesh", nargs="*", help=".14 mesh paths")
-    ap.add_argument("--bundled", action="store_true", help="add every triangular chilmesh.data mesh")
+    ap.add_argument("--bundled", action="store_true", help="add the triangle meshes that come with chilmesh")
     ap.add_argument("--adapters", help="comma-separated adapter names (default all)")
     ap.add_argument("--disable", help="comma-separated adapter names to skip")
     ap.add_argument("--out", help="directory for results.md and results.json")

@@ -5,7 +5,7 @@ vertices of valence 3. The merge removes the quad and joins c to a, so the four
 neighbours meet at one vertex of valence 4: five quads become four.
 
 MATLAB merges every diamond in index order and leaves the joined vertex at a.
-That can fold a neighbour (#144). This port differs in three ways:
+That can fold a neighbour. This port differs in three ways:
     1. The joined vertex goes where the worst corner of its elements is best
        (``_place``), not always to the place of a.
     2. A merge is skipped when an element of the patch would still not be

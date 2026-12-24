@@ -1,4 +1,4 @@
-"""Candidate pairs of elements whose bounding boxes touch (spec FR-012)."""
+"""Candidate pairs of elements whose bounding boxes touch."""
 from __future__ import annotations
 
 from typing import Iterator

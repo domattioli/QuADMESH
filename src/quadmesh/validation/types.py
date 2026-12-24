@@ -1,4 +1,4 @@
-"""Frozen result types for the mesh-element-validity test suite (spec 007)."""
+"""Frozen result types of ``validate_mesh_elements``."""
 from __future__ import annotations
 
 from dataclasses import dataclass

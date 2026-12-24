@@ -18,7 +18,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def carry_depth(source: "CHILmesh", out: "CHILmesh") -> "CHILmesh":
-    """Give every node of ``out`` the depth of the bed that ``source`` describes.
+    """Give every node of ``out`` the depth of ``source`` at its place.
 
     Only the z column changes. ``source`` and its arrays stay as they are,
     also when ``out`` shares an array with it. A source without depth (z = 0
