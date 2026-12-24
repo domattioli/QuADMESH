@@ -25,7 +25,7 @@ CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
 # #147: those meshes were not valid. They held 20, 13 and 7 quads with a corner of
 # 180 degrees or more (scaled Jacobian 0), all of them below 0.2. The re-cut in
 # ``quadmesh.convexify`` puts more quads in their place: 628, 1062, 383, of which
-# none is non-convex and none is below 0.2 (worst: 0.235, 0.312, 0.440).
+# none is non-convex and none is below 0.2.
 DEFAULT_QUADS = {"5.08_admesh": 628, "5.08_constant": 1062, "7.62_constant": 383}
 
 
