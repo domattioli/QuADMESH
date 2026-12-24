@@ -6,11 +6,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Check meshes made with 0.2.6
+Version 0.2.6 can return a mesh with wrong depths or without one of its islands, and it gives no message. Python calls and the `quadmesh` command are both affected. Convert such a mesh again, or check it:
+
+- **Depth.** Nodes that the conversion added have depth 0, and nodes that smoothing moved keep the depth of their old place. This hits nearly every mesh with depth: on two bundled meshes with a sloping bed, 55 of 240 and 14 of 388 nodes had depth 0. Look for depth 0 inside the domain, and compare the water volume with the input. Versions 0.1.0 to 0.2.5 did not write depth 0 on these meshes, but moved nodes kept their old depth there too.
+- **Islands.** The boundary cleanup could fill in a small island or cut a piece off the coast, unless the depth differences were large against the edge lengths. Compare the number of islands and the area with the input. `preserve_boundary=True` kept both in our tests.
+- **Open and land boundary segments.** They are not in the output. This has not changed; the `quadmesh` command now gives a warning.
+
 ### Fixed
 - `tri2quad` no longer returns quads with a corner of 180 degrees or more. A small patch around each such quad is cut again; its outline stays, and no input vertex moves (#147, #145, #140). `convex_quads=False` gives the old elements and positions.
 - Post-processing no longer folds elements or cuts domain corners, and it leaves far fewer poor quads. Boundary cleanup, vertex merge and both smoothers refuse a step that would fold a neighbor. A last step moves single interior vertices, and cuts a patch again where no move can help, to raise the worst corners (#140, #145).
-- Water depth no longer decides which boundary quads are cleaned up. The corner angle was measured in three dimensions, so on a mesh with depth many flat boundary quads stayed. On other meshes the same cleanup filled a small island or cut it open; each island of the input now stays.
-- `tri2quad`, `post_process_routine` and `run_pipeline` return every node with the depth of the input bed. Before, inserted nodes had depth 0 and smoothed nodes kept the depth of their old position; only the command line corrected this. At a wall without thickness, where each side has its own depth, a node takes the depth of its own side.
+- Water depth no longer decides which boundary quads are cleaned up. The corner angle was measured in three dimensions, so on a mesh with depth many flat boundary quads stayed. On a flat or gently sloping bed the same cleanup could fill in a small island.
+- `tri2quad`, `post_process_routine` and `run_pipeline` return every node with the depth of the input bed. Before, inserted nodes had depth 0 and smoothed nodes kept the depth of their old position. At a wall without thickness, where each side has its own depth, a node takes the depth of its own side.
 - `protected_points` now keeps interior vertices too, through every step of post-processing. Before, only the boundary cleanup knew the points. A point that matches no vertex, or points given without `preserve_boundary=True`, now give a warning.
 - `run_pipeline(preserve_boundary=True)` works on a mesh that was read without layers. It ended in a `KeyError`.
 - `tri2quad` no longer leaves interior triangles in meshes with tiny elements far from the coordinate origin, for example edges of 0.1 m in degrees. Areas are now measured from a vertex of the element.
@@ -45,6 +52,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - `validate_mesh_elements` reports a mesh with varying depth as a note (`NON_PLANAR_MESH`), not as a violation. Its new keyword `forbid_interior_triangles` (default `True`) can switch off the two rules about interior triangles.
 - The layer sweep and post-processing keep their bookkeeping at the size of the layer and peel layers once per run (#137). The output is the same.
 - Edge identification builds each layer at the size of the layer, not of the whole mesh. All layers of an 80,000-triangle mesh take 1.6 s instead of 16.4 s (#137). The output is the same.
+- `chilmesh` is limited to versions below 2. CHILmesh 2.0.0 refuses some edge flips that 1.x allows, and QuADMESH is not released for it yet.
 - Minimum Python is now 3.11. Python 3.10 reached end of life in October 2026.
 
 ## [0.2.6] - 2026-10-23
