@@ -33,36 +33,6 @@ def timed(call, repeats):
     return result, float(np.median(times))
 
 
-def search(build, job, cfg):
-    """Bisect the global size factor. ``build(factor)`` -> (points, elements, seconds)."""
-    target = len(job["elements"]) / 2
-    low, high, factor = cfg["factor_min"], cfg["factor_max"], 1.0
-    best, errors = None, []
-    for _ in range(cfg["factor_steps"]):
-        try:
-            _, elements, _ = build(factor)
-            count = len(elements)
-        except Exception as exc:  # noqa: BLE001 - a size that the tool cannot mesh
-            errors.append(f"factor {factor:.3f}: {exc}")
-            count = None
-        if count:
-            miss = abs(count - target) / target
-            if best is None or miss < best[0]:
-                best = (miss, factor, count)
-            if miss <= cfg["count_tolerance"]:
-                break
-        if count is None or count < target:
-            high = factor
-        else:
-            low = factor
-        factor = float(np.sqrt(low * high))
-    if best is None:
-        raise RuntimeError("; ".join(errors[:3]) or "no elements at any size")
-    runs = [build(best[1]) for _ in range(cfg["repeats"])]
-    note = {"factor": best[1], "target": target, "reached": best[0] <= cfg["count_tolerance"]}
-    return runs[0][0], runs[0][1], float(np.median([r[2] for r in runs])), note
-
-
 # ── quadmesh environment ─────────────────────────────────────────────────────
 
 def bundled(job, cfg):
@@ -102,7 +72,13 @@ def gmsh_start():
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
     gmsh.option.setNumber("General.NumThreads", 1)
+    gmsh.logger.start()
     return gmsh
+
+
+def gmsh_note(gmsh):
+    found = [s for s in gmsh.logger.get() if s.startswith(("Warning", "Error"))]
+    return {"gmsh": list(dict.fromkeys(found))[:5]} if found else {}
 
 
 def gmsh_discrete(gmsh, points, elements):
@@ -181,57 +157,41 @@ def gmsh_same(job, cfg):
     gmsh.option.setNumber("Mesh.RecombineAll", 1)
 
     def call():
-        gmsh_discrete(gmsh, job["points"], job["elements"])
+        gmsh_geometry(gmsh, job["points"], job["elements"])
         gmsh.model.mesh.recombine()
 
     _, seconds = timed(call, cfg["repeats"])
-    return *gmsh_read(gmsh), seconds, {}
+    return *gmsh_read(gmsh), seconds, gmsh_note(gmsh)
 
 
 def gmsh_direct(job, cfg):
-    """Gmsh meshes the outline itself; size from the input triangles."""
+    """Gmsh meshes the outline itself, at one size factor; size from the input triangles."""
     gmsh = gmsh_start()
-    points, tris, h = job["points"], job["elements"][:, :3], job["size"]
-
-    def build(factor):
-        gmsh.clear()
-        for name in gmsh.view.getTags():
-            gmsh.view.remove(name)
-        loops = []
-        for ring in job["rings"]:
-            tags = [gmsh.model.geo.addPoint(*points[i], 0) for i in ring]
-            lines = [gmsh.model.geo.addLine(a, b) for a, b in zip(tags, tags[1:] + tags[:1])]
-            loops.append(gmsh.model.geo.addCurveLoop(lines))
-        gmsh.model.geo.addPlaneSurface(loops)
-        gmsh.model.geo.synchronize()
-        data = []
-        for t in tris:
-            data += [*points[t, 0], *points[t, 1], 0, 0, 0, *(factor * h[t])]
-        view = gmsh.view.add("size")
-        gmsh.view.addListData(view, "ST", len(tris), data)
-        field = gmsh.model.mesh.field.add("PostView")
-        gmsh.model.mesh.field.setNumber(field, "ViewTag", view)
-        gmsh.model.mesh.field.setAsBackgroundMesh(field)
-        for option, value in (("Mesh.MeshSizeExtendFromBoundary", 0),
-                              ("Mesh.MeshSizeFromPoints", 0),
-                              ("Mesh.MeshSizeFromCurvature", 0),
-                              ("Mesh.Algorithm", cfg["algorithm"]),
-                              ("Mesh.RecombineAll", 1),
-                              ("Mesh.RecombinationAlgorithm", cfg["recombination"])):
-            gmsh.option.setNumber(option, value)
-        _, seconds = timed(lambda: gmsh.model.mesh.generate(2), 1)
-        return *gmsh_read(gmsh), seconds
-
-    return search(build, job, cfg)
-
-
-def straight_sides(ring_points):
-    """Corners of a closed ring: points where the outline turns."""
-    a = ring_points - np.roll(ring_points, 1, 0)
-    b = np.roll(ring_points, -1, 0) - ring_points
-    cross = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
-    length = np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)
-    return ring_points[(np.abs(cross) > 1e-9 * length) | ((a * b).sum(1) < 0)]
+    points, tris, h, factor = job["points"], job["elements"][:, :3], job["size"], job["factor"]
+    loops = []
+    for ring in job["corner_rings"]:
+        tags = [gmsh.model.geo.addPoint(*p, 0) for p in ring]
+        lines = [gmsh.model.geo.addLine(a, b) for a, b in zip(tags, tags[1:] + tags[:1])]
+        loops.append(gmsh.model.geo.addCurveLoop(lines))
+    gmsh.model.geo.addPlaneSurface(loops)
+    gmsh.model.geo.synchronize()
+    data = []
+    for t in tris:
+        data += [*points[t, 0], *points[t, 1], 0, 0, 0, *(factor * h[t])]
+    view = gmsh.view.add("size")
+    gmsh.view.addListData(view, "ST", len(tris), data)
+    field = gmsh.model.mesh.field.add("PostView")
+    gmsh.model.mesh.field.setNumber(field, "ViewTag", view)
+    gmsh.model.mesh.field.setAsBackgroundMesh(field)
+    for option, value in (("Mesh.MeshSizeExtendFromBoundary", 0),
+                          ("Mesh.MeshSizeFromPoints", 0),
+                          ("Mesh.MeshSizeFromCurvature", 0),
+                          ("Mesh.Algorithm", cfg["algorithm"]),
+                          ("Mesh.RecombineAll", 1),
+                          ("Mesh.RecombinationAlgorithm", cfg["recombination"])):
+        gmsh.option.setNumber(option, value)
+    _, seconds = timed(lambda: gmsh.model.mesh.generate(2), 1)
+    return *gmsh_read(gmsh), seconds, gmsh_note(gmsh)
 
 
 def read_ism(path):
@@ -249,6 +209,7 @@ def read_ism(path):
 def hohqmesh(job, cfg):
     home = Path(job["hohqmesh_dir"])
     points, tris, h = job["points"], job["elements"][:, :3], job["size"]
+    factor = job["factor"]
     centroids, local = points[tris].mean(1), h[tris].mean(1)
     typical = float(np.quantile(local, cfg["background_quantile"]))
     centres = []
@@ -265,8 +226,7 @@ def hohqmesh(job, cfg):
     def block(name, body):
         return f"\\begin{{{name}}}\n{body}\\end{{{name}}}\n"
 
-    def chain(k, ring):
-        corner = straight_sides(points[ring])
+    def chain(k, corner):
         x, y = corner[:, 0], corner[:, 1]
         if (x * np.roll(y, -1) - y * np.roll(x, -1)).sum() < 0:
             corner = corner[::-1]  # HOHQMesh wants counter-clockwise chains
@@ -275,48 +235,44 @@ def hohqmesh(job, cfg):
             for i, (a, b) in enumerate(zip(corner, np.roll(corner, -1, 0))))
 
     # The outer ring is the one with the largest box.
-    rings = sorted(job["rings"], key=lambda r: -np.prod(np.ptp(points[r], axis=0)))
+    rings = sorted(job["corner_rings"], key=lambda r: -np.prod(np.ptp(r, axis=0)))
     model = block("OUTER_BOUNDARY", chain(0, rings[0]))
     if len(rings) > 1:
         model += block("INNER_BOUNDARIES", "".join(
             block("CHAIN", f"name = hole{k}\n" + chain(k, r))
             for k, r in enumerate(rings[1:], 1)))
 
-    def build(factor):
-        with tempfile.TemporaryDirectory() as tmp:
-            size = factor * typical
-            control = block("RUN_PARAMETERS", (
-                "mesh file name = out.mesh\nplot file name = none\nstats file name = none\n"
-                "mesh file format = ISM\npolynomial order = 1\nplot file format = skeleton\n"))
-            control += block("BACKGROUND_GRID",
-                             f"background grid size = [{size:.17g},{size:.17g},0.0]\n")
-            control += block("SPRING_SMOOTHER", (
-                f"smoothing = ON\nsmoothing type = {cfg['smoother']}\n"
-                f"number of iterations = {cfg['smoother_iterations']}\n"))
-            if centres:
-                control += block("REFINEMENT_REGIONS", "".join(block("REFINEMENT_CENTER", (
-                    f"type = smooth\nx0 = {xyz(centroids[i])}\nh = {factor * local[i]:.17g}\n"
-                    f"w = {cfg['centre_width'] * local[i]:.17g}\n")) for i in centres))
-            text = block("CONTROL_INPUT", control) + block("MODEL", model) + "\\end{FILE}\n"
-            Path(tmp, "job.control").write_text(text)
-            exe = str(home / "HOHQMesh")
+    with tempfile.TemporaryDirectory() as tmp:
+        size = factor * typical
+        control = block("RUN_PARAMETERS", (
+            "mesh file name = out.mesh\nplot file name = none\nstats file name = none\n"
+            "mesh file format = ISM\npolynomial order = 1\nplot file format = skeleton\n"))
+        control += block("BACKGROUND_GRID",
+                         f"background grid size = [{size:.17g},{size:.17g},0.0]\n")
+        control += block("SPRING_SMOOTHER", (
+            f"smoothing = ON\nsmoothing type = {cfg['smoother']}\n"
+            f"number of iterations = {cfg['smoother_iterations']}\n"))
+        if centres:
+            control += block("REFINEMENT_REGIONS", "".join(block("REFINEMENT_CENTER", (
+                f"type = smooth\nx0 = {xyz(centroids[i])}\nh = {factor * local[i]:.17g}\n"
+                f"w = {cfg['centre_width'] * local[i]:.17g}\n")) for i in centres))
+        text = block("CONTROL_INPUT", control) + block("MODEL", model) + "\\end{FILE}\n"
+        Path(tmp, "job.control").write_text(text)
 
-            def call(*args):
-                return timed(lambda: subprocess.run(
-                    [exe, *args], check=False, cwd=tmp, capture_output=True, text=True,
-                    timeout=cfg["timeout_s"]), 1)
+        def call(*args):
+            # Same process group as this worker, so a timeout kills HOHQMesh too.
+            return timed(lambda: subprocess.run(
+                [str(home / "HOHQMesh"), *args], check=False, cwd=tmp,
+                capture_output=True, text=True), 1)
 
-            run, seconds = call("-f", "job.control", "-path", tmp)
-            mesh = Path(tmp, "out.mesh")
-            if run.returncode or not mesh.exists():
-                tail = " | ".join((run.stdout + run.stderr).split("\n")[-12:])
-                raise RuntimeError(f"exit {run.returncode}: {tail.strip()[:600]}")
-            _, start = call("-version")
-            return *read_ism(mesh), max(seconds - start, 0.0)
-
-    points_out, elements, seconds, note = search(build, job, cfg)
-    note["refinement_centres"] = len(centres)
-    return points_out, elements, seconds, note
+        run, seconds = call("-f", "job.control", "-path", tmp)
+        mesh = Path(tmp, "out.mesh")
+        if run.returncode or not mesh.exists():
+            tail = " | ".join((run.stdout + run.stderr).split("\n")[-12:])
+            raise RuntimeError(f"exit {run.returncode}: {tail.strip()[:600]}")
+        _, start = call("-version")
+        note = {"refinement_centres": len(centres)}
+        return *read_ism(mesh), max(seconds - start, 0.0), note
 
 
 def quadriflow(job, cfg):
@@ -324,18 +280,14 @@ def quadriflow(job, cfg):
 
     tris = job["elements"][:, :3]
     xyz = np.c_[job["points"], np.zeros(len(job["points"]))]
-
-    def build(factor):
-        # A larger factor means larger elements, so fewer faces are requested.
-        faces = max(round(len(tris) / 2 / factor**2), 4)
-        out, seconds = timed(lambda: pyquadriflow(
-            faces, cfg["seed"], xyz.tolist(), tris.tolist(), cfg["preserve_sharp"],
-            cfg["preserve_boundary"], cfg["adaptive_scale"], cfg["aggressive_sat"],
-            cfg["minimum_cost_flow"]), 1)
-        points = np.array(out["vertices"], float)[:, :2]
-        return points, pad(out["faces"]), seconds
-
-    return search(build, job, cfg)
+    # A larger factor means larger elements, so fewer faces are requested.
+    faces = max(round(len(tris) / 2 / job["factor"]**2), 4)
+    out, seconds = timed(lambda: pyquadriflow(
+        faces, cfg["seed"], xyz.tolist(), tris.tolist(), cfg["preserve_sharp"],
+        cfg["preserve_boundary"], cfg["adaptive_scale"], cfg["aggressive_sat"],
+        cfg["minimum_cost_flow"]), 1)
+    points = np.array(out["vertices"], float)[:, :2]
+    return points, pad(out["faces"]), seconds, {}
 
 
 # ── ADMESH input and the shared optimizer ────────────────────────────────────
@@ -394,8 +346,13 @@ def admesh_input(job, cfg):
         return admesh.triangulate(domain, h_max=h, **extra)
 
     call()  # compiles numba code; not timed
-    mesh, seconds = timed(call, cfg["repeats"])
-    return np.asarray(mesh.nodes)[:, :2], pad(mesh.elements), seconds, {"h_max": h}
+    mesh, seconds = timed(call, 1)
+    repeats = 1
+    if seconds <= cfg["slow_call_s"]:
+        repeats = cfg["repeats"]
+        seconds = float(np.median([seconds] + [timed(call, 1)[1] for _ in range(repeats - 1)]))
+    note = {"h_max": h, "timed_runs": repeats}
+    return np.asarray(mesh.nodes)[:, :2], pad(mesh.elements), seconds, note
 
 
 def optimize(job, cfg):
@@ -426,19 +383,23 @@ def optimize(job, cfg):
         "boundary_nodes": len(fixed),
         "boundary_max_move": float(np.abs(after[fixed] - before[fixed]).max(initial=0)),
         "nodes_moved": int((np.abs(after - before).max(1) > 0).sum()),
+        **gmsh_note(gmsh),
     }
     return after, job["elements"], seconds, note
 
 
 def sicn(job, cfg):
-    """Gmsh minSICN of each element of an oriented mesh."""
+    """Gmsh minSICN of each element of an oriented mesh, in the order of ``elements``."""
     gmsh = gmsh_start()
-    gmsh_discrete(gmsh, job["points"], job["elements"])
-    tags = np.concatenate(gmsh.model.mesh.getElements(2)[1])
-    q = np.array(gmsh.model.mesh.getElementQualities(tags, "minSICN"))
-    note = {"sicn_min": float(q.min()), "sicn_q05": float(np.quantile(q, 0.05)),
-            "sicn_median": float(np.median(q)), "sicn_below_02": float((q < 0.2).mean())}
-    return job["points"], job["elements"], 0.0, note
+    elements = job["elements"]
+    gmsh_discrete(gmsh, job["points"], elements)
+    quality = np.zeros(len(elements))
+    tri = elements[:, 3] < 0
+    for kind, mask in ((2, tri), (3, ~tri)):
+        if mask.any():
+            tags = gmsh.model.mesh.getElementsByType(kind)[0]
+            quality[mask] = gmsh.model.mesh.getElementQualities(tags, "minSICN")
+    return job["points"], elements, 0.0, {"quality": quality.tolist()}
 
 
 TOOLS = {f.__name__: f for f in (bundled, quadmesh, quadmesh_preserve, gmsh_same, gmsh_direct,
@@ -450,7 +411,7 @@ def main():
     with np.load(job_file) as data:
         job = json.loads(str(data["meta"]))
         job.update({k: data[k] for k in data.files if k != "meta"})
-    job["rings"] = [np.asarray(r) for r in job.get("rings", [])]
+    job["corner_rings"] = [np.asarray(r, float) for r in job.get("corner_rings", [])]
     job["coast_rings"] = [np.asarray(r, float) for r in job.get("coast_rings", [])]
     points, elements, seconds, note = TOOLS[tool](job, job["config"])
     np.savez(out_file, points=points, elements=elements,

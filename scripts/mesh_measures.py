@@ -1,4 +1,4 @@
-"""Measures of a triangle, quad or mixed mesh. Needs numpy and scipy only.
+"""Measures of a triangle, quad or mixed mesh, and the size choice. Needs numpy and scipy.
 
 ``elements`` is an ``(n, 4)`` int array; a triangle has -1 in the last column.
 """
@@ -82,30 +82,113 @@ def lost_points(wanted, points, elements, tolerance):
     return round(float(np.maximum(0, 1 - there / here).sum()))
 
 
-def measure(points, elements, wanted, area, tolerance):
-    """All measures but minSICN. ``wanted``: input boundary points; ``area``: input area."""
+def segment_distance(q, a, b):
+    """Distance of each point of ``q`` to the nearest segment from ``a`` to ``b``."""
+    out = np.full(len(q), np.inf)
+    for p, d in zip(a, b - a):
+        t = np.clip((q - p) @ d / max(d @ d, 1e-300), 0, 1)
+        out = np.minimum(out, np.linalg.norm(q - p - t[:, None] * d, axis=1))
+    return out
+
+
+def straight_sides(ring, tolerance):
+    """Corners of a closed ring: the ends of its straight sides."""
+    a, b = ring - np.roll(ring, 1, 0), np.roll(ring, -1, 0) - ring
+    turn = np.abs(np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(1)))
+    ring = np.roll(ring, -int(np.argmax(turn)), 0)  # start at a sure corner
+    closed = np.vstack([ring, ring[:1]])
+    keep = [0]
+    for end in range(2, len(closed)):
+        between = closed[keep[-1] + 1:end]
+        if segment_distance(between, closed[[keep[-1]]], closed[[end]]).max() > tolerance:
+            keep.append(end - 1)
+    return ring[keep]
+
+
+def reference(points, elements, point_tolerance, corner_tolerance):
+    """What every output mesh is compared with, from the input triangles."""
+    diagonal = float(np.linalg.norm(np.ptp(points, axis=0)))
+    loops = [points[r] for r in rings(elements)]
+    corner_rings = [straight_sides(r, corner_tolerance * diagonal) for r in loops]
+    return {
+        "wanted": points[np.unique(boundary_edges(elements))],
+        "corners": np.vstack(corner_rings), "corner_rings": corner_rings,
+        "segments": (np.vstack(loops), np.vstack([np.roll(r, -1, 0) for r in loops])),
+        "area": float(np.abs(signed_areas(points, elements)).sum()),
+        "diagonal": diagonal, "tolerance": point_tolerance * diagonal,
+    }
+
+
+def outline_distance(points, elements, ref, samples=20):
+    """Largest distance between the two outlines, both ways, over the diagonal."""
+    def along(a, b):
+        return (a + np.linspace(0, 1, samples)[:, None, None] * (b - a)).reshape(-1, 2)
+
+    edges = boundary_edges(elements)
+    mine = points[edges[:, 0]], points[edges[:, 1]]
+    theirs = ref["segments"]
+    return float(max(segment_distance(along(*mine), *theirs).max(),
+                     segment_distance(along(*theirs), *mine).max()) / ref["diagonal"])
+
+
+def validity(points, elements, ref):
+    """0 folded elements and 0 lost corners."""
     elements, folded = orient(points, elements)
-    angles, sines = corners(points, elements)
+    return folded == 0 and lost_points(ref["corners"], points, elements, ref["tolerance"]) == 0
+
+
+def choose(trials, target):
+    """Index of the trial ``(count, valid)`` nearest the target; valid ones go first."""
+    return min(range(len(trials)),
+               key=lambda i: (not trials[i][1], abs(trials[i][0] - target)))
+
+
+def sicn_stats(quality, areas):
+    """minSICN numbers; an element of signed area <= 0 counts as negative."""
+    q = np.where(areas <= 0, -np.abs(quality), quality)
+    if not len(q):
+        return dict.fromkeys(("sicn_min", "sicn_q05", "sicn_median", "sicn_below_02"))
+    return {"sicn_min": float(q.min()), "sicn_q05": float(np.quantile(q, 0.05)),
+            "sicn_median": float(np.median(q)), "sicn_below_02": float((q < 0.2).mean())}
+
+
+def kind_of(elements, triangles=False):
+    """Mask of the elements whose shape is rated: the quads, or the triangles."""
+    return (elements[:, 3] < 0) == triangles
+
+
+def measure(points, elements, ref, triangles=False):
+    """All measures but SICN. Shapes are rated on quads; on triangles for the input."""
+    elements, folded = orient(points, elements)
+    rated = elements[kind_of(elements, triangles)]
+    angles, sines = corners(points, rated)
     jac = np.array([s.min() for s in sines])
     tri = elements[:, 3] < 0
+    shape = dict.fromkeys(("angle_min", "angle_max", "jac_min", "jac_q05", "jac_median",
+                           "jac_below_02", "jac_below_02_share", "not_convex"))
+    if len(rated):
+        shape = {
+            "angle_min": float(min(a.min() for a in angles)),
+            "angle_max": float(max(a.max() for a in angles)),
+            "jac_min": float(jac.min()), "jac_q05": float(np.quantile(jac, 0.05)),
+            "jac_median": float(np.median(jac)), "jac_below_02": int((jac < 0.2).sum()),
+            "jac_below_02_share": float((jac < 0.2).mean()),
+            "not_convex": int((jac <= 0).sum()),
+        }
     used = np.unique(elements[elements >= 0])
     inner = np.setdiff1d(used, boundary_edges(elements))
     quads = np.bincount(elements[~tri].ravel(), minlength=len(points))
     tris = np.bincount(elements[tri, :3].ravel(), minlength=len(points))
     four = (quads[inner] == 4) & (tris[inner] == 0)
-    error = abs(np.abs(signed_areas(points, elements)).sum() - area) / area
+    error = abs(np.abs(signed_areas(points, elements)).sum() - ref["area"]) / ref["area"]
     return {
         "elements": len(elements),
         "triangles": int(tri.sum()),
-        "angle_min": float(min(a.min() for a in angles)),
-        "angle_max": float(max(a.max() for a in angles)),
-        "jac_min": float(jac.min()),
-        "jac_q05": float(np.quantile(jac, 0.05)),
-        "jac_median": float(np.median(jac)),
-        "jac_below_02": int((jac < 0.2).sum()),
-        "lost_points": lost_points(wanted, points, elements, tolerance),
+        **shape,
+        "corners_lost": lost_points(ref["corners"], points, elements, ref["tolerance"]),
+        "outline_distance": outline_distance(points, elements, ref),
+        "lost_points": lost_points(ref["wanted"], points, elements, ref["tolerance"]),
         "area_error": float(error) if error > 1e-12 else 0.0,  # rounding
         "valence4_pct": float(100 * four.mean()) if len(inner) else None,
-        "not_convex": int((jac <= 0).sum()),
         "folded": folded,
     }

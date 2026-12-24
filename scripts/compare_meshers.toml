@@ -2,13 +2,17 @@
 # Do not change them after results are seen.
 
 [run]
-timeout_s = 300          # per tool and mesh, size search included
+timeout_s = 300          # per build of a mesh
 repeats = 3              # timed runs; the median is reported
 count_tolerance = 0.10   # direct tools: elements within 10 % of input triangles / 2
 factor_min = 0.25        # bracket of the global size factor
 factor_max = 4.0
 factor_steps = 14        # most bisection steps
-point_tolerance = 1e-6   # lost boundary point, as a share of the bounding box diagonal
+scan_factor = 1.5        # no valid size near the target: also try best / 1.5 to best * 1.5
+scan_steps = 8           # sizes tried in that range
+point_tolerance = 1e-6   # lost boundary point or corner, share of the bounding box diagonal
+corner_tolerance = 1e-4  # a side is straight if its points stay this near (same share)
+slow_call_s = 20         # ADMESH input slower than this is timed once
 
 [optimizer]              # table 2, the same for every quad mesh
 methods = ["Laplace2D", "Relocate2D"]
@@ -19,8 +23,8 @@ bundled = ["annulus", "donut", "structured", "block_o"]   # chilmesh examples, t
 admesh = ["unit_disk", "l_shape", "notched_rectangle", "admesh_annulus", "coast_island", "east_coast_us"]
 
 [admesh_sizes]           # h_max given to admesh.triangulate
-unit_disk = 0.1
-l_shape = 0.1
+unit_disk = 0.098        # 684 triangles: Blossom needs an even number
+l_shape = 0.099          # 664 triangles
 notched_rectangle = 0.07
 admesh_annulus = 0.08
 coast_island = 0.16
@@ -36,11 +40,16 @@ method = "quadmesh+"     # run_pipeline defaults; row 3 adds preserve_boundary=T
 
 [gmsh_blossom]
 algorithm = 8            # Frontal-Delaunay for quads
-recombination = 1        # Blossom with RecombineAll = 1; rows 4 and 5
+recombination = 1        # Blossom, RecombineAll = 1; rows "Gmsh Blossom, same triangles"
+                         # and "Gmsh Blossom, own triangles"
 
 [gmsh_packing]
 algorithm = 9            # Packing of Parallelograms
 recombination = 3        # Blossom full-quad
+
+[gmsh_all_quads]         # row "Gmsh, algorithm 8, recombination 3 (all quads)"
+algorithm = 8
+recombination = 3
 
 [hohqmesh]
 smoother = "LinearAndCrossbarSpring"

@@ -12,6 +12,7 @@ import ast
 import json
 import os
 import platform
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,36 +21,54 @@ from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
-from mesh_measures import boundary_edges, measure, orient, rings, signed_areas
+from mesh_measures import (
+    choose,
+    kind_of,
+    measure,
+    orient,
+    reference,
+    sicn_stats,
+    signed_areas,
+    validity,
+)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS")
 
-#: (row name, worker, settings table, runs in the quadmesh environment)
+#: (row name, worker, settings table, quadmesh environment, size search, takes triangles)
 ROWS = [
-    ("QuADMESH default", "quadmesh", "quadmesh", True),
-    ("QuADMESH preserve_boundary", "quadmesh_preserve", "quadmesh", True),
-    ("Gmsh Blossom, same triangles", "gmsh_same", "gmsh_blossom", False),
-    ("Gmsh Blossom, own triangles", "gmsh_direct", "gmsh_blossom", False),
-    ("Gmsh Packing of Parallelograms", "gmsh_direct", "gmsh_packing", False),
-    ("HOHQMesh", "hohqmesh", "hohqmesh", False),
-    ("QuadriFlow", "quadriflow", "quadriflow", False),
+    ("QuADMESH default", "quadmesh", "quadmesh", True, False, True),
+    ("QuADMESH preserve_boundary", "quadmesh_preserve", "quadmesh", True, False, True),
+    ("Gmsh Blossom, same triangles", "gmsh_same", "gmsh_blossom", False, False, True),
+    ("Gmsh Blossom, own triangles", "gmsh_direct", "gmsh_blossom", False, True, False),
+    ("Gmsh, algorithm 8, recombination 3 (all quads)", "gmsh_direct", "gmsh_all_quads",
+     False, True, False),
+    ("Gmsh Packing of Parallelograms", "gmsh_direct", "gmsh_packing", False, True, False),
+    ("HOHQMesh", "hohqmesh", "hohqmesh", False, True, False),
+    ("QuadriFlow", "quadriflow", "quadriflow", False, True, True),
 ]
-INPUT_ROW = "ADMESH triangles (input)"
+INPUT_ROW = "input triangles"
 
 #: (key, heading, format, better: max or min; None is not compared)
 COLUMNS = [
-    ("elements", "elements", "d", None), ("triangles", "tris left", "d", min),
+    ("count", "elements / target", "s", None), ("triangles", "tris left", "d", min),
     ("sicn_min", "SICN min", ".3f", max), ("sicn_q05", "SICN 5%", ".3f", max),
     ("sicn_median", "SICN med", ".3f", max), ("sicn_below_02", "SICN<0.2 share", ".4f", min),
     ("angle_min", "angle min", ".1f", max), ("angle_max", "angle max", ".1f", min),
     ("jac_min", "SJ min", ".3f", max), ("jac_q05", "SJ 5%", ".3f", max),
     ("jac_median", "SJ med", ".3f", max), ("jac_below_02", "SJ<0.2", "d", min),
-    ("lost_points", "points lost", "d", min), ("area_error", "area error", ".2e", min),
+    ("jac_below_02_share", "SJ<0.2 share", ".4f", min),
+    ("corners_lost", "corners lost", "d", min),
+    ("outline_distance", "largest distance to the outline / diagonal", ".2e", min),
+    ("lost_points", "input boundary points lost", "d", min),
+    ("area_error", "area error", ".2e", min),
     ("valence4_pct", "valence 4 %", ".1f", max), ("not_convex", "not convex", "d", min),
     ("folded", "folded", "d", min), ("seconds", "seconds", ".3f", min),
+    ("seconds_with_input", "with triangle input time", ".3f", None),
+    ("status", "status", "s", None),
 ]
+NO_VALID = "no size without folds or lost corners"
 
 
 def coast_outline():
@@ -60,11 +79,23 @@ def coast_outline():
     return [ast.literal_eval(values[k]) for k in ("COAST", "ISLAND")]
 
 
+def run_group(command, env, timeout):
+    """``subprocess.run`` that kills the whole process group, grandchildren too."""
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, start_new_session=True) as process:
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except BaseException:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, out, err)
+
+
 class Runner:
     def __init__(self, cfg, args, tmp):
         self.cfg, self.args, self.tmp, self.n = cfg, args, Path(tmp), 0
 
-    def __call__(self, tool, table, repo_env=False, arrays=None, **meta):
+    def __call__(self, tool, table, repo_env=False, arrays=None, builds=1, **meta):
         """Run one worker; return (points, elements, meta) or raise RuntimeError."""
         self.n += 1
         job, out = self.tmp / f"job{self.n}.npz", self.tmp / f"out{self.n}.npz"
@@ -76,12 +107,12 @@ class Runner:
         python = sys.executable
         if repo_env:
             python, env["PYTHONPATH"] = self.args.quadmesh_python, str(ROOT / "src")
+        limit = builds * config["timeout_s"]
         try:
-            run = subprocess.run(
-                [python, str(HERE / "compare_workers.py"), tool, str(job), str(out)],
-                env=env, check=False, capture_output=True, text=True, timeout=config["timeout_s"])
+            run = run_group(
+                [python, str(HERE / "compare_workers.py"), tool, str(job), str(out)], env, limit)
         except subprocess.TimeoutExpired:
-            raise RuntimeError(f"timeout after {config['timeout_s']} s") from None
+            raise RuntimeError(f"timeout after {limit} s") from None
         if run.returncode:
             last = run.stderr.strip().split("\n")[-1] if run.stderr.strip() else "no message"
             raise RuntimeError(f"exit {run.returncode}: {last[:600]}")
@@ -94,8 +125,9 @@ def make_input(name, runner, cfg):
         return runner("bundled", None, True, name=name)
     coast, island = coast_outline()
     try:
+        # One warm-up call and up to ``repeats`` timed ones.
         return runner("admesh_input", "admesh", name=name, coast_rings=[coast, island],
-                      h_max=cfg["admesh_sizes"][name])
+                      builds=cfg["run"]["repeats"] + 1, h_max=cfg["admesh_sizes"][name])
     except RuntimeError as exc:
         if name != "coast_island":
             raise
@@ -112,62 +144,151 @@ def make_input(name, runner, cfg):
 
 
 def prepare(points, elements):
-    """Arrays that every tool gets: oriented input, boundary rings, local size."""
+    """Oriented input without unused points, and the local size at each point."""
     used = np.unique(elements[elements >= 0])
     new = np.full(len(points) + 1, -1)
     new[used] = np.arange(len(used))
     points, elements = points[used], orient(points, new[elements])[0]
-    loops = rings(elements)
     tris = elements[:, :3]
-    edges = np.unique(np.sort(np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])), axis=0)
+    edges = np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    edges = np.unique(np.sort(edges), axis=0)
     length = np.linalg.norm(points[edges[:, 0]] - points[edges[:, 1]], axis=1)
     size = (np.bincount(edges.ravel(), np.repeat(length, 2), len(points))
             / np.bincount(edges.ravel(), minlength=len(points)))
-    return points, elements, loops, size
+    return points, elements, size
 
 
-def score(runner, points, elements, wanted, area, tolerance):
-    result = measure(points, elements, wanted, area, tolerance)
-    arrays = {"points": points, "elements": orient(points, elements)[0]}
-    result.update(runner("sicn", None, arrays=arrays)[2]["note"])
+def search(build, ref, target, cfg):
+    """Choose the global size factor. ``build(factor)`` -> (points, elements, meta).
+
+    Bisection on the element count, until a valid mesh is near enough. If there
+    is none, sizes around the best one are tried too.
+    """
+    trials, errors, timeouts = [], [], 0
+
+    def attempt(factor):
+        nonlocal timeouts
+        try:
+            points, elements, meta = build(factor)
+            count, valid = len(elements), validity(points, elements, ref)
+        except Exception as exc:  # noqa: BLE001 - a size that the tool cannot mesh
+            errors.append(f"factor {factor:.3f}: {exc}")
+            timeouts += "timeout" in str(exc)
+            return None, "timeout" in str(exc)
+        trials.append((factor, count, valid, points, elements, meta))
+        return count, False
+
+    def best():
+        return trials[choose([(t[1], t[2]) for t in trials], target)]
+
+    def done():
+        if not trials:
+            return False
+        _, count, valid = best()[:3]
+        return valid and abs(count - target) <= cfg["count_tolerance"] * target
+
+    low, high, factor = cfg["factor_min"], cfg["factor_max"], 1.0
+    for _ in range(cfg["factor_steps"]):
+        count, slow = attempt(factor)
+        if done() or timeouts >= 3:
+            break
+        # Too many elements, or too slow: larger elements next.
+        if slow or (count is not None and count >= target):
+            low = factor
+        else:
+            high = factor
+        factor = float(np.sqrt(low * high))
+    if trials and not done():
+        middle = best()[0]
+        for step in np.linspace(-1, 1, cfg["scan_steps"]):
+            if done() or timeouts >= 3:
+                break
+            near = middle * cfg["scan_factor"] ** step
+            attempt(float(np.clip(near, cfg["factor_min"], cfg["factor_max"])))
+    if not trials:
+        raise RuntimeError("; ".join(errors[:3]) or "no elements at any size")
+    return best()
+
+
+def run_row(runner, cfg, tool, table, repo_env, searched, arrays, ref, target, meta):
+    """One mesher on one mesh: (points, elements, seconds, note)."""
+    repeats = cfg["run"]["repeats"]
+    if not searched:  # one process that repeats, so that first-call costs drop out
+        points, elements, out = runner(tool, table, repo_env, arrays, builds=repeats, **meta)
+        return points, elements, out["seconds"], out["note"]
+
+    def build(factor):
+        return runner(tool, table, repo_env, arrays, factor=factor,
+                      **{**meta, "one_build": True})
+
+    factor, _, _, points, elements, out = search(build, ref, target, cfg["run"])
+    seconds = float(np.median([build(factor)[2]["seconds"] for _ in range(repeats)]))
+    return points, elements, seconds, {"factor": factor, **out["note"]}
+
+
+def score(runner, points, elements, ref, target, triangles=False):
+    """Measures of one mesh. A failing measure says so; it is not the tool's failure."""
+    try:
+        result = measure(points, elements, ref, triangles)
+        oriented = orient(points, elements)[0]
+        meta = runner("sicn", None, arrays={"points": points, "elements": oriented})[2]
+        rated = kind_of(oriented, triangles)
+        result.update(sicn_stats(np.array(meta["note"]["quality"])[rated],
+                                 signed_areas(points, oriented)[rated]))
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "not measured", "reason": str(exc)}
+    valid = result["folded"] == 0 and result["corners_lost"] == 0
+    result["status"] = "ok" if valid else "folds or lost corners"
+    count = f"{result['elements']}"
+    if target:
+        mark = " (over 10 % off)" if abs(result["elements"] - target) > 0.1 * target else ""
+        count += f" / {target:g}{mark}"
+    result["count"] = count
     return result
 
 
 def compare(name, runner, cfg):
+    """One mesh. No failure here or in one of its rows stops the run."""
     try:
         points, elements, made = make_input(name, runner, cfg)
-    except RuntimeError as exc:
+        points, elements, size = prepare(points, elements)
+        ref = reference(points, elements, cfg["run"]["point_tolerance"],
+                        cfg["run"]["corner_tolerance"])
+    except Exception as exc:  # noqa: BLE001
         return {"status": "failed", "reason": f"input: {exc}"}
-    points, elements, loops, size = prepare(points, elements)
-    wanted = points[np.unique(boundary_edges(elements))]
-    area = float(np.abs(signed_areas(points, elements)).sum())
-    tolerance = cfg["run"]["point_tolerance"] * float(np.linalg.norm(np.ptp(points, axis=0)))
     admesh_seconds = made["seconds"] if name in cfg["meshes"]["admesh"] else None
     arrays = {"points": points, "elements": elements, "size": size}
+    target = len(elements) / 2
     result = {"status": "ok", "input_note": made["note"], "admesh_seconds": admesh_seconds,
-              "boundary_points": len(wanted), "table1": {}, "table2": {}}
-    result["table1"][INPUT_ROW] = {**score(runner, points, elements, wanted, area, tolerance),
-                                   "seconds": admesh_seconds, "status": "ok"}
-    for row, tool, table, repo_env in ROWS:
+              "boundary_points": len(ref["wanted"]), "corners": len(ref["corners"]),
+              "input": {INPUT_ROW: score(runner, points, elements, ref, None, triangles=True)},
+              "table1": {}, "table2": {}}
+    result["input"][INPUT_ROW]["seconds"] = admesh_seconds
+    meta = {"name": name, "corner_rings": [r.tolist() for r in ref["corner_rings"]]}
+    for row, tool, table, repo_env, searched, takes_triangles in ROWS:
         print(f"{name}: {row}", flush=True)
         try:
-            out_points, out_elements, meta = runner(
-                tool, table, repo_env, arrays, name=name, rings=loops)
-            first = score(runner, out_points, out_elements, wanted, area, tolerance)
-        except RuntimeError as exc:
+            out_points, out_elements, seconds, note = run_row(
+                runner, cfg, tool, table, repo_env, searched, arrays, ref, target, meta)
+        except Exception as exc:  # noqa: BLE001
             failed = {"status": "failed", "reason": str(exc)}
             result["table1"][row] = result["table2"][row] = failed
             continue
-        result["table1"][row] = {**first, "seconds": meta["seconds"], "status": "ok",
-                                 "note": meta["note"]}
+        first = score(runner, out_points, out_elements, ref, target)
+        if searched and first["status"] == "folds or lost corners":
+            first["status"] = NO_VALID
+        first.update(seconds=seconds, note=note)
+        if takes_triangles and admesh_seconds is not None:
+            first["seconds_with_input"] = seconds + admesh_seconds
+        result["table1"][row] = first
         try:
-            moved, same, meta = runner("optimize", "optimizer", arrays={
+            moved, same, out = runner("optimize", "optimizer", arrays={
                 "points": out_points, "elements": out_elements})
-            result["table2"][row] = {
-                **score(runner, moved, same, wanted, area, tolerance),
-                "seconds": meta["seconds"], "status": "ok", "note": meta["note"]}
-        except RuntimeError as exc:
-            result["table2"][row] = {"status": "failed", "reason": str(exc)}
+            second = score(runner, moved, same, ref, target)
+            second.update(seconds=out["seconds"], note=out["note"])
+        except Exception as exc:  # noqa: BLE001
+            second = {"status": "failed", "reason": f"optimizer: {exc}"}
+        result["table2"][row] = second
     return result
 
 
@@ -179,10 +300,7 @@ def markdown_table(rows):
     lines = ["| mesher | " + " | ".join(c[1] for c in COLUMNS) + " |",
              "|---" * (len(COLUMNS) + 1) + "|"]
     for name, row in rows.items():
-        if row["status"] == "ok":
-            values = [cell(row.get(k), f) for k, _, f, _ in COLUMNS]
-        else:
-            values = ["failed"] + [""] * (len(COLUMNS) - 1)
+        values = [cell(row.get(k), f) for k, _, f, _ in COLUMNS]
         lines.append(f"| {name} | " + " | ".join(values) + " |")
     return lines
 
@@ -190,10 +308,10 @@ def markdown_table(rows):
 def not_best(table):
     """Measures where a QuADMESH row is not the best quad mesh of the table."""
     out = []
-    quads = {k: v for k, v in table.items() if k != INPUT_ROW and v["status"] == "ok"}
+    quads = {k: v for k, v in table.items() if "folded" in v}
     for row in ("QuADMESH default", "QuADMESH preserve_boundary"):
         if row not in quads:
-            out.append(f"{row} failed.")
+            out.append(f"{row}: {table[row]['status']}.")
             continue
         behind = []
         for key, heading, fmt, best in COLUMNS:
@@ -205,38 +323,55 @@ def not_best(table):
     return out
 
 
+HOW_TO_READ = """\
+- SICN: Gmsh minSICN, negative for a folded element. SJ: signed smallest corner sine.
+- SICN, SJ and angles rate the quads only. Triangles left are counted apart.
+- The input triangles have their own table. Their scales differ from quad scales
+  (an ideal triangle has SJ 0.866). Do not rank across them.
+- QuADMESH needs a triangle mesh first. 4 of the 10 meshes are examples of CHILmesh.
+- On `structured` every tool is near perfect; QuADMESH only merges halves back.
+- QuadriFlow gets no size field, only a face count.
+- The optimizer can make a mesh worse.
+- Corners: ends of the straight sides of the input outline.
+- Input boundary points lost: matters only when boundary nodes are fixed, for example
+  by a neighbour mesh or forcing data.
+- Seconds: median, one thread, meshing only. `with triangle input time` adds the ADMESH
+  time, for rows that need triangles. ADMESH runs its own Python loop inside that time,
+  which is large on east_coast_us.
+- Table 2 seconds: the optimizer only, timed once.
+- QuADMESH and `Gmsh Blossom, same triangles` are not tuned to an element count.
+- The other rows search one size factor for input triangles / 2 elements. Only sizes
+  without folded elements and lost corners count; if there is none, the status says so."""
+
+
 def report(data):
     lines = ["# Mesher comparison", "", "Generated by `scripts/compare_meshers.py`. Do not edit.",
              "", "## Machine and versions", ""]
     lines += [f"- {k}: {v}" for k, v in data["machine"].items()]
     lines += ["", "## Settings", "", "```toml", data["settings"].rstrip(), "```", "",
-              "## How to read", "",
-              "- SICN: Gmsh minSICN. SJ: signed smallest corner sine of an element.",
-              ("- The input row holds triangles. Triangle and quad scales differ. "
-               "Do not rank across them."),
-              "- Seconds: median, one thread, meshing only. Table 2 seconds: the optimizer only.",
-              "- QuADMESH and `Gmsh Blossom, same triangles` are not tuned to an element count.",
-              "- The other rows search one size factor for input triangles / 2 elements."]
+              "## How to read", "", HOW_TO_READ]
     for name, mesh in data["meshes"].items():
         lines += ["", f"## {name}", ""]
         if mesh["status"] != "ok":
             lines.append(f"Failed: {mesh['reason']}")
             continue
         admesh = cell(mesh["admesh_seconds"], ".3f")
-        lines.append(f"Input boundary points: {mesh['boundary_points']}. "
-                     f"ADMESH seconds: {admesh}. Input note: {mesh['input_note']}.")
+        lines.append(f"Input boundary points: {mesh['boundary_points']}. Corners: "
+                     f"{mesh['corners']}. ADMESH seconds: {admesh}. "
+                     f"Input note: {mesh['input_note']}.")
+        lines += ["", "### Input triangles", ""] + markdown_table(mesh["input"])
         for key, title in (("table1", "Table 1: own smoothing"),
                            ("table2", "Table 2: after the same Gmsh optimizer")):
             lines += ["", f"### {title}", ""] + markdown_table(mesh[key]) + [""]
             lines += not_best(mesh[key])
         lines += ["", "### Notes", ""]
         for row, r in mesh["table1"].items():
-            text = r["reason"] if r["status"] != "ok" else r.get("note")
+            text = r.get("reason") or r.get("note")
             if text:
                 lines.append(f"- {row}: {text}")
             after = mesh["table2"].get(row)
             if after:
-                lines.append(f"- {row}, optimizer: {after.get('note') or after.get('reason')}")
+                lines.append(f"- {row}, optimizer: {after.get('reason') or after.get('note')}")
     return "\n".join(lines) + "\n"
 
 
