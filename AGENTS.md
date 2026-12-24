@@ -43,4 +43,4 @@ Use `docs/MAPPING.md` to check MATLAB parity and current port coverage before ch
 
 ## Governance
 
-This repo is a downstream consumer of `domattioli/DomI`; universal rules live in DomI `.claude/policies/`. `scripts/instructions_on_start.sh` checks `.domi-pin` drift at session start. During spec-kit work, artifacts live in local `.specify/` and `specs/`; the final implementation task moves them to DomI `specs/consumers/quadmesh/`.
+This repo is a downstream consumer of `domattioli/DomI`; universal rules live in DomI `.claude/policies/`. `.domi-pin` is retired; nothing checks it. During spec-kit work, artifacts live in local `.specify/` and `specs/`; the final implementation task moves them to DomI `specs/consumers/quadmesh/`.
