@@ -36,6 +36,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - **Default output differs from 0.2.6.** `run_pipeline` and `tri2quad` return other elements and more of them, because every quad is now strictly convex and fewer boundary vertices are removed. Element counts and quality numbers that other projects recorded with the defaults, such as the MADMESHing benchmark, have to be measured again.
 - `tri2quad` raises `ValueError` for a mesh that holds quads. Before, it read three vertices of each quad and returned half of the area without an error. It also refuses triangle rows with a padding that CHILmesh cannot read: a row in a table with four columns has to be `[a, b, c, a]` or `[a, b, c, c]`.
+- `tri2quad` gives a `UserWarning` for a mesh without layers (`compute_layers=False`). It then uses the experimental global matcher, as before, and not the layer sweep, so the same mesh gives another output.
 - `validate_mesh_elements` reports a mesh with varying depth as a note (`NON_PLANAR_MESH`), not as a violation. Its new keyword `forbid_interior_triangles` (default `True`) can switch off the two rules about interior triangles.
 - The layer sweep and post-processing keep their bookkeeping at the size of the layer and peel layers once per run (#137). The output is the same.
 - Edge identification builds each layer at the size of the layer, not of the whole mesh. All layers of an 80,000-triangle mesh take 1.6 s instead of 16.4 s (#137). The output is the same.

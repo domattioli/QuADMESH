@@ -22,6 +22,7 @@ keep the quad-*dominant* matched output (padded boundary tris).
 from __future__ import annotations
 
 import heapq
+import warnings
 from collections import deque
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -1178,6 +1179,8 @@ def tri2quad_routine(
         RuntimeWarning: ``convex_quads`` is on and some quads could not be made
             strictly convex. That happens only for a quad whose outline crosses
             or touches itself, or is extremely thin.
+        UserWarning: ``domain`` has no layers (``compute_layers=False``), so the
+            experimental global matcher runs and not the layer sweep.
 
     Returns:
         A new CHILmesh of quads (quad-pure by default), or quads plus residual
@@ -1230,7 +1233,15 @@ def tri2quad_routine(
                 for k, v in saved.items():
                     setattr(domain, k, v)
         else:
-            # No skeleton layers (e.g. mesh too coarse) — degrade gracefully.
+            # No skeleton layers: the global matcher (docs/algorithm.md, section 5).
+            warnings.warn(
+                "the mesh has no layers, so tri2quad uses the experimental global "
+                "matcher and not the QuADMESH+ layer sweep. The output differs and "
+                "can hold interior triangles. For the layer sweep read or build the "
+                "mesh with compute_layers=True, the default of CHILmesh",
+                UserWarning,
+                stacklevel=2,
+            )
             refused_idx: set = set()
             bset_sweep = None
             prio = _layer_priority(domain, len(tris))
