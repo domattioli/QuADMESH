@@ -360,7 +360,10 @@ def _corner_sines(poly: np.ndarray) -> np.ndarray:
 
 def _signed_area(poly: np.ndarray) -> float:
     x, y = poly[:, 0], poly[:, 1]
-    return 0.5 * float(x @ np.roll(y, -1) - np.roll(x, -1) @ y)
+    # Joining two slices is np.roll(v, -1) without its argument handling, which
+    # took a quarter of the sweep.
+    x_next, y_next = (np.concatenate((v[1:], v[:1])) for v in (x, y))
+    return 0.5 * float(x @ y_next - x_next @ y)
 
 
 def resplit_straight_boundary_quads(quads: np.ndarray, points: np.ndarray,
