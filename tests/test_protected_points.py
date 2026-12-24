@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import warnings
 
+import chilmesh
 import numpy as np
 import pytest
 from chilmesh import CHILmesh
@@ -14,7 +15,7 @@ from test_post_process_folds import _annulus, _n_not_convex, _outline, _square, 
 from test_rebuild_cost import _quad_grid, _with_doublet, _with_mergeable_quad
 
 from quadmesh import run_pipeline, tri2quad
-from quadmesh.cleanup_boundary_quads import cleanup_boundary_quads
+from quadmesh.cleanup_boundary_quads import boundary_points, cleanup_boundary_quads
 from quadmesh.doublet_collapse import doublet_collapse
 from quadmesh.post_process import post_process_routine, truss_smoother
 from quadmesh.quad_vertex_merge import quad_vertex_merge
@@ -159,3 +160,25 @@ def test_polygon_run_keeps_the_input_boundary_without_a_warning():
         out = run_pipeline(source, polygon=polygon, preserve_boundary=True)
     rim = source.points[np.unique(_outline(source)), :2]
     assert _keeps(out, rim[rim[:, 0] < 0.4])
+
+
+@pytest.mark.parametrize("name", ["donut_domain.fort.14", "structuredMesh1.14"])
+def test_mesh_read_without_layers_keeps_its_boundary(name):
+    """Such a mesh has no adjacency tables. The pipeline ended in a KeyError."""
+    path = str(chilmesh.examples.fixture_path(name))
+    bare = CHILmesh.read_from_fort14(path, compute_layers=False)
+    full = CHILmesh.read_from_fort14(path)
+    boundary = boundary_points(full)
+    assert "Edge2Vert" not in (getattr(bare, "adjacencies", None) or {})
+    np.testing.assert_array_equal(boundary_points(bare), boundary)
+    out = run_pipeline(bare, preserve_boundary=True)
+    assert _keeps(out, boundary)
+    assert not _n_not_convex(out)
+
+
+def test_boundary_of_a_mixed_mesh_without_tables():
+    points = np.array([(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0), (1, 2, 0)], float)
+    rows = np.array([[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 6, 6], [4, 5, 6, 6]])
+    bare = CHILmesh(rows, points, compute_layers=False)
+    # Vertex 4 is the only one that no edge of a single element touches.
+    np.testing.assert_array_equal(boundary_points(bare), points[[0, 1, 2, 3, 5, 6], :2])

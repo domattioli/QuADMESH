@@ -191,8 +191,18 @@ def _scan_bad_quads(mesh: CHILmesh):
 
 
 def boundary_points(mesh: CHILmesh) -> np.ndarray:
-    """XY coordinates of every boundary vertex of ``mesh``."""
-    idx = np.unique(mesh.edge2vert(mesh.boundary_edges()).ravel()).astype(int)
+    """XY coordinates of every boundary vertex of ``mesh``.
+
+    A mesh that was read without layers has no adjacency tables. The boundary is
+    then taken from the rows: the edges that only one element uses.
+    """
+    if "Edge2Vert" in (getattr(mesh, "adjacencies", None) or {}):
+        idx = np.unique(mesh.edge2vert(mesh.boundary_edges()).ravel()).astype(int)
+    else:
+        rows = [_polygon(row) for row in np.asarray(mesh.connectivity_list)]
+        edges = np.sort([e for r in rows for e in zip(r, r[1:] + r[:1], strict=True)], axis=1)
+        edges, uses = np.unique(edges, axis=0, return_counts=True)
+        idx = np.unique(edges[uses == 1])
     return np.asarray(mesh.points)[idx, :2].copy()
 
 
