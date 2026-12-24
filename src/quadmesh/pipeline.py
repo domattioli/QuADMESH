@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -66,10 +66,38 @@ def interior_triangle_rows(mesh: CHILmesh) -> list:
     ]
 
 
-def _n_low(mesh: CHILmesh) -> int:
-    """Number of elements with a corner sine under ``LOW_QUALITY``."""
+def _low_places(mesh: CHILmesh) -> np.ndarray:
+    """Middles of the elements with a corner sine under ``LOW_QUALITY``."""
     from .cleanup_boundary_quads import LOW_QUALITY, corner_sines
-    return int((corner_sines(mesh.points, mesh.connectivity_list).min(axis=1) < LOW_QUALITY).sum())
+    low = corner_sines(mesh.points, mesh.connectivity_list).min(axis=1) < LOW_QUALITY
+    return mesh.points[mesh.connectivity_list[low]][:, :, :2].mean(axis=1)
+
+
+# Where the evened-out mesh has a poor quad in the end, the sweep stays as it was within
+# these distances, in edge lengths, one after the other.
+LEFT_ALONE = (3.0, 6.0, 12.0)
+
+
+def _finish_evened(quad: CHILmesh, domain: CHILmesh, protected, finish: Callable) -> CHILmesh:
+    """``finish`` of ``quad`` after ``even_out``. A place that ends with a poor quad is
+    left out and all is done again. When no try is free of poor quads, the result with
+    the fewest is taken, also from ``quad`` as it is."""
+    from ._regular import even_out
+    from .convexify import convexify_quads
+    leave: list = []
+    results = []
+    for radius in (*LEFT_ALONE, None):
+        even = even_out(quad, domain, protected, leave)
+        out = finish(convexify_quads(even))
+        low = _low_places(out)
+        if not len(low) or even is quad:
+            return out
+        results.append((len(low), len(results), out))
+        if radius is not None:
+            leave += [(place, radius) for place in low]
+    out = finish(convexify_quads(quad))
+    results.append((len(_low_places(out)), -1, out))
+    return min(results, key=lambda r: r[:2])[2]
 
 
 def run_pipeline(
@@ -151,13 +179,7 @@ def run_pipeline(
         )
 
     if even:
-        from ._regular import even_out
-        from .convexify import convexify_quads
-        out = finish(convexify_quads(even_out(quad, domain)))
-        if _n_low(out):
-            other = finish(convexify_quads(quad))
-            out = other if _n_low(other) < _n_low(out) else out
-        quad = out
+        quad = _finish_evened(quad, domain, protected, finish)
     elif do_post_process:
         quad = finish(quad)
     quad = carry_depth(mesh, quad)

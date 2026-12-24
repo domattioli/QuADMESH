@@ -28,7 +28,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
-from .cleanup_boundary_quads import vertices_at
+from .cleanup_boundary_quads import _protected_mask, vertices_at
 from .convexify import _INSET, _clockwise, _splits, _stars
 
 # Longest strip that is tried, in quads, and how many strips per start vertex.
@@ -72,8 +72,10 @@ class _Change(NamedTuple):
 class QuadNet:
     """Quads with the lists that local changes need."""
 
-    def __init__(self, quads, xy, size, keep) -> None:
-        """``keep``: vertices that no change may delete."""
+    def __init__(self, quads, xy, size, keep, fixed=(), frozen=()) -> None:
+        """``keep``: vertices that no change may delete. ``fixed``: the same, and they
+        stay in their place, like those of the outline do anyway. ``frozen``: numbers
+        of the quads that stay as they are."""
         self.xy: List[Place] = [tuple(p) for p in np.asarray(xy, float)[:, :2].tolist()]
         self.size: List[float] = np.asarray(size, float).tolist()
         self.rows: Dict[int, Row] = {}
@@ -97,7 +99,9 @@ class QuadNet:
             self._add(tuple(q))
         self.ahead = {a: b for a, b in self.left if (b, a) not in self.left}  # along the outline
         self.behind = {b: a for a, b in self.ahead.items()}
-        self.keep = set(keep)
+        self.frozen = set(frozen)
+        self.fixed = {v for r in self.frozen for v in self.rows[r]}.union(fixed)
+        self.keep = {v for v in keep if v in self.ahead} | self.fixed
         self.ideal: Dict[int, int] = {v: self._ideal(v) for v in self.ahead}
 
     # -- basic -----------------------------------------------------------------
@@ -175,9 +179,12 @@ class QuadNet:
         n = len(self.at[v])
         return n > 0 and (n != self.ideal.get(v, 4) or (v in self.ahead and v not in self.keep))
 
+    def moves(self, v: int) -> bool:
+        return v not in self.ahead and v not in self.fixed
+
     def relax(self, sweeps: int = 20) -> None:
         """Move every inner vertex to the mean of its neighbours, ``sweeps`` times."""
-        joined = [(v, self.around(v)) for v in sorted(self.at) if self.at[v] and v not in self.ahead]
+        joined = [(v, self.around(v)) for v in sorted(self.at) if self.at[v] and self.moves(v)]
         self.price.clear()
         self._average(joined, self.xy, sweeps)
 
@@ -263,6 +270,8 @@ class QuadNet:
         """The change that replaces the quads ``dead`` by ``rows``, or None when it
         breaks the mesh or gains less than ``least``."""
         dead, rows = tuple(sorted(dead)), tuple(rows)
+        if not self.frozen.isdisjoint(dead):
+            return None
         ring: Dict[int, List[Row]] = {}  # quads around each touched vertex, after
         for q in rows:
             for v in q:
@@ -317,7 +326,7 @@ class QuadNet:
         # Move the vertices to new places, look at the cost, and move them back.
         near = touched.union(*map(self._cell, touched)) - gone
         joined = [(v, self._neighbours(v, ring[v]) if v in ring else self.around(v))
-                  for v in sorted(near) if v not in self.ahead]
+                  for v in sorted(near) if self.moves(v)]
         xy, size, n0 = self.xy, self.size, len(self.xy)
         old = {v: xy[v] for v, _ in joined if v < n0}
         xy.extend(new)
@@ -793,13 +802,17 @@ def _wanted_size(domain: CHILmesh, at: np.ndarray) -> np.ndarray:
     return (weight * mean[near]).sum(axis=1) / weight.sum(axis=1)
 
 
-def even_out(mesh: CHILmesh, domain: CHILmesh, rounds: int = 2) -> CHILmesh:
+def even_out(mesh: CHILmesh, domain: CHILmesh, protected_points=None, leave=(), rounds: int = 2) -> CHILmesh:
     """``mesh`` with more regular vertices and fewer short edges.
 
     Args:
         mesh: Result of ``tri2quad`` for ``domain``. It is not changed.
         domain: The triangles it was made from. Their vertices on the outline keep
             their exact place, and their edges give the wanted size.
+        protected_points: ``(n, 2)`` places. Vertices of ``mesh`` there stay and keep
+            their exact place.
+        leave: ``(place, radius)`` pairs. A quad with its middle that near to one of
+            the places stays as it is. The radius counts in wanted edge lengths.
         rounds: How often the passes run.
 
     Returns:
@@ -811,12 +824,17 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, rounds: int = 2) -> CHILmesh:
     if not len(quads) or not quad_row_mask(quads).all():
         return mesh
     quads = np.where(_clockwise(points[quads][:, :, :2])[:, None], quads[:, ::-1], quads)
-    given, _ = vertices_at(mesh, domain.points)
-    net = QuadNet(quads, points, _wanted_size(domain, points[:, :2]), np.flatnonzero(given))
-    if len(net.left) != 4 * len(quads) or len(net.behind) != len(net.ahead) or (
-            sum((b, a) not in net.left for a, b in net.left) != len(net.ahead)):
+    size = _wanted_size(domain, points[:, :2])
+    middle = points[quads][:, :, :2].mean(axis=1)
+    frozen = np.zeros(len(quads), dtype=bool)
+    for place, radius in leave:
+        frozen |= np.hypot(*(middle - place).T) < radius * size[quads].mean(axis=1)
+    edges = {(a, b) for q in quads.tolist() for a, b in zip(q, q[1:] + q[:1], strict=True)}
+    rim = [a for a, b in edges if (b, a) not in edges]
+    if len(edges) != 4 * len(quads) or len(set(rim)) != len(rim):
         return mesh
-    net.keep &= set(net.ahead)
+    net = QuadNet(quads, points, size, np.flatnonzero(vertices_at(mesh, domain.points)[0]).tolist(),
+                  np.flatnonzero(_protected_mask(mesh, protected_points)).tolist(), np.flatnonzero(frozen).tolist())
     for _ in range(rounds):
         net.relax()
         _close_strips(net)
