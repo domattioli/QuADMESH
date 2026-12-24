@@ -373,9 +373,11 @@ def test_refused_collapse_does_not_rebuild(work):
 
 
 def test_repair_after_post_process_returns_fresh_layers(work):
-    """The repair pass peels once for its validator and once for its result."""
+    """The repair pass peels once, for its result."""
     quad = tri2quad_routine(_tri_grid(12, 9, seed=3))
     work.peels = 0
     out = post_process_routine(quad, repair=True)
-    assert work.peels == 2
+    # Was 2. The mesh that repair builds for its validator now asks for no
+    # layers, so its peel is gone and only the one for the result is left.
+    assert work.peels == 1
     _assert_fresh_layers(out)
