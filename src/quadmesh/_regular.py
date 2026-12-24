@@ -135,6 +135,35 @@ class QuadNet:
                     sy += p[1]
                 xy[v] = (sx / len(nb), sy / len(nb))
 
+    def copy(self) -> "QuadNet":
+        new = object.__new__(QuadNet)
+        new.__dict__.update(self.__dict__)
+        new.xy, new.size, new.undo, new.failed = list(self.xy), list(self.size), [], set(self.failed)
+        for name in ("rows", "left", "ahead", "behind", "ideal"):
+            setattr(new, name, dict(getattr(self, name)))
+        new.at = {v: set(rs) for v, rs in self.at.items()}
+        return new
+
+    def split_flat(self, v: int) -> Set[int]:
+        """Give the flat vertex ``v`` of a single quad a second one: cut the quad
+        from ``v`` to the opposite corner and put a vertex at the middle of both
+        outline edges at ``v``, so that both halves are quads."""
+        (r,) = self.at[v]
+        q = self.rows[r]
+        k = q.index(v)
+        a, b, c = q[k - 1], q[(k + 1) % 4], q[(k + 2) % 4]
+        self._drop(r)
+        m = len(self.xy)
+        for i, (x, y) in enumerate(((a, v), (v, b))):
+            self.xy.append((0.5 * (self.xy[x][0] + self.xy[y][0]), 0.5 * (self.xy[x][1] + self.xy[y][1])))
+            self.size.append(0.5 * (self.size[x] + self.size[y]))
+            self.ideal[m + i] = 2
+            self.ahead[x], self.ahead[m + i] = m + i, y
+            self.behind[y], self.behind[m + i] = m + i, x
+        self._add((a, m, v, c))
+        self._add((v, m + 1, b, c))
+        return {a, b, c, v, m, m + 1}
+
     # -- cost ------------------------------------------------------------------
 
     def valence_cost(self, v: int, n: int) -> float:
@@ -626,6 +655,34 @@ def _walks(net: QuadNet) -> int:
     return n
 
 
+def _pair_flats(net: QuadNet) -> Tuple[QuadNet, int]:
+    """Take flat quads at the outline away in pairs.
+
+    ``split_flat`` turns each one into two quads at a middle vertex, and strips
+    between these are closed. What is left of a pair is joined again. Returns the
+    old net when that does not gain."""
+    new = net.copy()
+    flats = [v for v in sorted(net.ahead) if v in net.keep and len(net.at[v]) == 1 < net.ideal[v]]
+    for v in flats:
+        new.split_flat(v)
+    n = _close_strips(new)
+    for v in flats:
+        m1, m2 = new.behind[v], new.ahead[v]
+        if m1 in new.keep or m2 in new.keep or len(new.at[m1]) != 1 or len(new.at[m2]) != 1:
+            continue
+        (r,), (s,) = new.at[m1], new.at[m2]
+        if len(new.at[v]) == 2 and {r, s} == new.at[v]:
+            a, b = new.behind[m1], new.ahead[m2]
+            q = new.rows[r]
+            c = q[(q.index(v) + 1) % 4]
+            change = new.attempt((r, s), [(a, v, b, c)], (), -1e9)
+            if change is not None:
+                new.apply(change)
+                n -= 1
+    new.relax()
+    return (new, n) if new.cost() < net.cost() - 1e-6 else (net, 0)
+
+
 def even_out(quads, points, size, keep, rounds: int = 2):
     """The net after all passes."""
     net = QuadNet(quads, points, size, keep)
@@ -635,6 +692,10 @@ def even_out(quads, points, size, keep, rounds: int = 2):
         done.append(round(net.cost(), 1))
         done.append(_close_strips(net))
         net.relax()
+        done.append(_local_steps(net))
+        net.relax()
+        net, n = _pair_flats(net)
+        done.append(("flats", n, round(net.cost(), 1)))
         done.append(_local_steps(net))
         done.append(_walks(net))
     net.relax()
