@@ -63,6 +63,40 @@ def _outline(net):
     return out
 
 
+def test_smoothing_folds_no_quad():
+    """In a sharp bend the mean of the neighbours lies beyond the inner bank."""
+    r, th = np.meshgrid([1.0, 1.5, 2.0, 2.5], np.linspace(0, 1.7 * np.pi, 7), indexing="ij")
+    points = np.c_[(r * np.cos(th)).ravel(), (r * np.sin(th)).ravel()]
+    quads = [(k, k + 7, k + 8, k + 1) for j in range(3) for k in range(7 * j, 7 * j + 6)]
+    net = _net(quads, points, range(28))
+    net.relax(200)
+    assert defects(np.array(net.xy), np.array(quads)) == {}
+
+
+def test_pipeline_gives_no_overlap_where_many_edges_meet():
+    """Two rows of cells with up to 8 edges at one vertex. The smoothing in the pass
+    folded a quad here, and the pipeline returned quads that overlap."""
+    points = np.array([
+        (3.945, -0.098), (5.063, 0.071), (6.094, 0.044), (6.968, -0.025), (7.946, -0.033),
+        (9.042, -0.043), (9.961, 0.027), (10.934, 0.011), (12.06, -0.079), (12.92, 0.01),
+        (13.966, 0.072), (14.933, -0.061), (18.046, -0.09), (6.077, 1.038), (7.06, 1.097),
+        (7.933, 1.049), (8.902, 0.917), (10.038, 0.905), (11.097, 1.03), (12.011, 0.983),
+        (12.936, 1.086), (13.924, 1.03), (4.021, 2.066), (5.062, 1.915), (5.924, 1.944),
+        (7.023, 2.014), (8.098, 2.052), (9.083, 1.922), (10.015, 2.056), (11.04, 1.994),
+        (11.912, 2.093), (12.969, 2.007), (13.966, 1.994), (15.972, 2.004)])
+    tris = np.array([
+        (26, 28, 30), (17, 7, 18), (25, 24, 13), (25, 26, 22), (24, 25, 22), (26, 15, 16),
+        (25, 15, 26), (3, 2, 0), (5, 0, 8), (19, 7, 8), (7, 19, 18), (18, 19, 30), (32, 33, 30),
+        (23, 24, 22), (24, 23, 13), (27, 26, 16), (27, 28, 26), (17, 27, 16), (27, 17, 28),
+        (29, 18, 30), (28, 29, 30), (29, 17, 18), (17, 29, 28), (3, 14, 13), (14, 25, 13),
+        (14, 15, 25), (2, 1, 0), (6, 17, 16), (4, 14, 3), (14, 4, 15), (4, 3, 0), (5, 4, 0),
+        (15, 4, 16), (4, 5, 16), (31, 32, 30), (19, 31, 30), (31, 19, 20), (11, 9, 8),
+        (10, 9, 11), (9, 19, 8), (19, 9, 20), (21, 31, 20), (9, 21, 20), (21, 9, 10), (0, 12, 8)])
+    assert defects(points, tris) == {}
+    out = run_pipeline(CHILmesh(tris, np.c_[points, np.zeros(len(points))]))
+    assert defects(out.points, out.connectivity_list, (points, tris)) == {}
+
+
 def test_strip_between_two_middle_vertices_is_closed():
     quads, points, whole = _grid(4, 4, extra=1.5)
     net = _net(quads, points, whole)

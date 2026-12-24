@@ -551,6 +551,7 @@ def _point_insert_tri_pairs(
     quads: List[Tuple[int, int, int, int]],
     tris: np.ndarray,
     points: np.ndarray,
+    kept=None,
 ) -> Tuple[List[Tuple[int, int, int, int]], np.ndarray, np.ndarray]:
     """Clear lone residual tris by point insertion (thesis edge insertion).
 
@@ -568,6 +569,8 @@ def _point_insert_tri_pairs(
     (``_quad_ok``) and min quality >= 0.1; a tri with no domain-boundary edge
     is left as is. Iterates to a fixpoint.
 
+    ``kept``: triangles beside ``tris`` and ``quads`` that stay as they are.
+
     Returns ``(quads, remaining_tris, points)`` with new points appended to
     ``points``.
     """
@@ -583,6 +586,9 @@ def _point_insert_tri_pairs(
         )
         return qd if area2 > 0 else qd[::-1]
 
+    # Edges of the triangles that stay: an element is on their other side.
+    kept_edges = set() if kept is None else {
+        tuple(sorted((t[i - 1], t[i]))) for t in np.asarray(kept).tolist() for i in range(3)}
     changed = True
     while changed:
         changed = False
@@ -631,7 +637,8 @@ def _point_insert_tri_pairs(
                 bdy = []
                 for k in range(3):
                     a_, b_ = e[k], e[(k + 1) % 3]
-                    if len(edge2elem[tuple(sorted((a_, b_)))]) == 1:
+                    ab = tuple(sorted((a_, b_)))
+                    if len(edge2elem[ab]) == 1 and ab not in kept_edges:
                         bdy.append((a_, b_))
                 if not bdy:
                     continue
@@ -1306,7 +1313,8 @@ def tri2quad_routine(
     # every original (incl. boundary) vertex. Makes the quadmesh+ path quad-pure.
     if point_insert and method == "layered" and surviving_tris.size > 0 and quads:
         quads, surviving_tris, points = _point_insert_tri_pairs(
-            quads, surviving_tris, points
+            quads, surviving_tris, points,
+            kept=tris[sorted(refused_idx)] if refused_idx else None,
         )
 
     # #98 option A: append refused boundary tris as padded triangles AFTER all

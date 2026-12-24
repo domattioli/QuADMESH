@@ -176,8 +176,8 @@ def run_pipeline(
             outline of the selected part stays, its cut line included.
             Boundary-quad cleanup skips collapses and shifts that would delete or
             move such a vertex, and the sweep is evened out first. That step makes
-            the run take about two to three times as long, and longer when it has
-            to be repeated because of poor quads. It does not run with
+            the run take about two to three times as long, and about five times
+            when the triangle size changes very fast. It does not run with
             ``fan_valence4``, ``refuse_boundary_merge``, ``max_outer_iter=0`` or
             ``do_post_process=False``; the vertices stay in these cases too.
             False works like MATLAB: faster, and the cleanup may delete

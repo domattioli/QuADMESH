@@ -35,6 +35,27 @@ JUMP = (
     [[6, 11, 13], [7, 6, 13], [9, 5, 6], [1, 10, 0], [2, 4, 11], [2, 11, 6], [5, 8, 6],
      [8, 2, 6], [8, 5, 0], [10, 8, 0], [2, 3, 4], [12, 8, 10], [8, 12, 2], [12, 3, 2]],
 )
+# A refused triangle lies beside the one that the point insertion clears. Its edge was
+# taken for the coast and split, which left a hanging vertex.
+REFUSED = (
+    [[0.98, 0.21], [0.21, 0.98], [-0.56, 0.83], [-0.23, -0.97], [-0.22, -0.11], [-0.49, 0.16],
+     [-0.41, 0.19], [-0.48, 0.51], [-0.36, 0.21], [-0.3, 0.21], [0.78, 0.78], [-0.18, 0.96],
+     [0.99, -0.29], [-0.91, 0.48], [-0.7, -0.57]],
+    [[4, 8, 3], [0, 1, 2], [4, 3, 0], [14, 5, 2], [0, 2, 9], [5, 14, 3], [6, 7, 5], [6, 5, 3],
+     [2, 7, 4], [7, 2, 5], [6, 8, 7], [8, 6, 3], [8, 4, 7], [2, 4, 9], [4, 0, 9], [0, 10, 1],
+     [1, 11, 2], [3, 12, 0], [2, 13, 14]],
+)
+# Three vertices of a step lie on one line up to rounding: an element without area.
+IN_LINE = (
+    [[0.0, 0.0], [1.0, 0.1], [0.4, 0.9], [-0.5839603576017622, 0.8117821756786866], [-1.0, -0.1],
+     [-0.12407514168735334, -0.012448593095026581], [-0.6, -0.1],
+     [-0.5115528852984208, 0.6820096487604657], [-0.511, 0.682], [0.9, 0.1], [-0.504, 0.668],
+     [-0.1, -0.7], [-0.0277, 0.037], [-0.7, 0.4], [-0.3, -0.5], [-0.5112, 0.6814], [0.6, 0.4],
+     [0.24, 0.5], [-0.522, 0.665]],
+    [[0, 1, 9], [0, 2, 3], [3, 7, 8], [5, 6, 0], [0, 11, 1], [0, 6, 11], [5, 7, 10], [5, 4, 6],
+     [15, 0, 8], [8, 7, 15], [0, 3, 12], [2, 0, 17], [7, 4, 10], [4, 5, 10], [8, 0, 12],
+     [6, 4, 14], [7, 5, 15], [15, 5, 0], [0, 9, 16], [0, 16, 17], [16, 2, 17], [7, 13, 18]],
+)
 MESHES = pytest.mark.parametrize("mesh", [FAN, JUMP], ids=["fan", "jump"])
 
 
@@ -64,6 +85,15 @@ def test_uneven_mesh_becomes_all_quads(mesh, convex):
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)  # tri2quad warns of interior triangles
         assert _check(tri2quad(_read(mesh), convex_quads=convex), mesh) == 0
+
+
+@pytest.mark.parametrize("mesh, options", [
+    (REFUSED, {"refuse_boundary_merge": True}),
+    (IN_LINE, {"convex_quads": False}), (IN_LINE, {"remove_boundary_tris": False}),
+], ids=["refused triangle beside", "in line", "in line, triangles stay"])
+def test_no_hanging_vertex_and_no_element_without_area(mesh, options):
+    assert defects(np.array(mesh[0]), mesh[1]) == {}
+    _check(tri2quad(_read(mesh), **options), mesh)
 
 
 @MESHES
@@ -142,6 +172,14 @@ def test_lone_triangle_leaves_through_the_boundary(split):
         edge = {frozenset(e) for e in boundary_edges(elements(conn))}
         t = left[0].tolist()
         assert len(left) == 1 and any(frozenset(e) in edge for e in zip(t, t[1:] + t[:1], strict=True))
+
+
+def test_very_thin_elements_do_not_block_the_way():
+    points, quads, tris = _grid(0, 3)
+    points[:, 1] *= 1e-7
+    out, left, xyz = close_interior_tris(quads, tris[1:], points)
+    assert len(left) == 0
+    assert defects(xyz[:, :2] * [1, 1e7], _rows(out, left)) == {}
 
 
 def test_mesh_without_interior_triangles_is_returned_as_it_came():

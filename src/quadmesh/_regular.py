@@ -193,10 +193,16 @@ class QuadNet:
         return v not in self.ahead and v not in self.fixed
 
     def relax(self, sweeps: int = 20) -> None:
-        """Move every inner vertex to the mean of its neighbours, ``sweeps`` times."""
+        """Move every inner vertex to the mean of its neighbours, ``sweeps`` times.
+        The vertices of a quad that this folds go back to their old places."""
         joined = [(v, self.around(v)) for v in sorted(self.at) if self.at[v] and self.moves(v)]
         self.price.clear()
+        old = {v: self.xy[v] for v, _ in joined}
         self._average(joined, self.xy, sweeps)
+        while back := {v for q in self.rows.values() if self._folded(q)
+                       for v in q if v in old and self.xy[v] != old[v]}:
+            for v in back:
+                self.xy[v] = old[v]
 
     @staticmethod
     def _average(joined, xy, sweeps: int) -> None:
@@ -263,10 +269,14 @@ class QuadNet:
             cost += t if u in rim and v in rim else 0.5 * t
         return cost
 
-    def _area(self, q: Row) -> float:
-        """Twice the area of a quad where it is now, below 0 when it is turned over."""
+    def _folded(self, q: Row) -> bool:
+        """Is the quad turned over, or do two of its sides cross? If not, one of its
+        diagonals cuts it into two triangles that both turn the right way."""
         (ax, ay), (bx, by), (cx, cy), (dx, dy) = (self.xy[v] for v in q)
-        return (cx - ax) * (dy - by) - (cy - ay) * (dx - bx)
+        abc = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        acd = (cx - ax) * (dy - ay) - (cy - ay) * (dx - ax)
+        abd = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax)
+        return max(min(abc, acd), min(abd, abc + acd - abd)) < -1e-12 * abs(abc + acd)
 
     def _price(self, r: int) -> float:
         cost = self.price.get(r)
@@ -283,7 +293,7 @@ class QuadNet:
     def attempt(self, dead: Iterable[int], rows: Iterable[Row], new=(), least: float = 1e-6,
                 hint: Optional[Dict[int, Place]] = None) -> Optional[_Change]:
         """The change that replaces the quads ``dead`` by ``rows``, or None when it
-        breaks the mesh or gains less than ``least``."""
+        breaks the mesh, folds a quad or gains less than ``least``."""
         dead, rows = tuple(sorted(dead)), tuple(rows)
         if not self.frozen.isdisjoint(dead):
             return None
@@ -360,13 +370,11 @@ class QuadNet:
             if gain < least:
                 break
         else:
-            folds = sum(self._area(q) < 0 for q in after)
-            change = _Change(gain, dead, rows, {v: xy[v] for v in old}, tuple(xy[n0:]))
+            if not any(map(self._folded, after)):
+                change = _Change(gain, dead, rows, {v: xy[v] for v in old}, tuple(xy[n0:]))
         for v, place in old.items():
             xy[v] = place
         del xy[n0:], size[n0:]
-        if change and folds and folds > sum(self._area(self.rows[r]) < 0 for r in before):
-            return None  # it would turn a quad over
         return change
 
     def apply(self, c: _Change) -> Set[int]:
@@ -857,7 +865,7 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, protected_points=None, leave=(), 
 
     Returns:
         A new mesh with the same outline, or ``mesh`` itself when it holds a triangle
-        or quads that overlap.
+        or quads that are folded or overlap.
 
     Warns:
         UserWarning: ``mesh`` is returned as it is; the message tells why.
@@ -888,6 +896,9 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, protected_points=None, leave=(), 
     net = QuadNet(quads, points[home], size[home], np.flatnonzero(keep[home]).tolist(),
                   np.flatnonzero(fixed[home]).tolist(), np.flatnonzero(frozen).tolist(),
                   dict(enumerate(copy_of, len(points))))
+    if any(map(net._folded, net.rows.values())):
+        _skipped("some of its quads are folded")
+        return mesh
     for _ in range(rounds):
         net.relax()
         _close_strips(net)

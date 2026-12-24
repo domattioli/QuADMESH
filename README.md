@@ -99,7 +99,7 @@ export VALENCE_TOKEN=<your token>; quadmesh --from-registry Block_O.14 -o out.14
 
 - Converts an existing, validated triangulation. It does not generate meshes from scratch.
 - Boundary-layer quads have the lowest quality, and some can be concave ([#90](https://github.com/domattioli/quadmesh/issues/90)).
-- Every boundary vertex of the input is kept, so coast and islands do not change. This takes two to three times as long as `preserve_boundary=False` (command: `--no-preserve-boundary`), which may delete boundary vertices like the MATLAB code.
+- Every boundary vertex of the input is kept, so coast and islands do not change. This takes two to three times as long as `preserve_boundary=False` (command: `--no-preserve-boundary`), and about five times as long when the triangle size changes very fast. `False` may delete boundary vertices like the MATLAB code.
 
 [Back to top](#table-of-contents)
 

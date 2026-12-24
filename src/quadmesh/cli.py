@@ -128,8 +128,8 @@ def main(argv=None) -> int:
     parser.add_argument("--preserve-boundary", action=argparse.BooleanOptionalAction,
                         default=True,
                         help="Keep every boundary vertex of the input (default). "
-                             "--no-preserve-boundary works like MATLAB: two to "
-                             "three times as fast, but it may delete boundary "
+                             "--no-preserve-boundary works like MATLAB: at least "
+                             "twice as fast, but it may delete boundary "
                              "vertices.")
     args = parser.parse_args(argv)
 
