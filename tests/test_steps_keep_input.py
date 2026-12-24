@@ -33,7 +33,7 @@ STEPS = {
     "truss_smoother": lambda tris, quads: post.truss_smoother(quads),
     "post_process_routine": lambda tris, quads: post.post_process_routine(quads),
     "run_pipeline": lambda tris, quads: run_pipeline(tris),
-    "run_pipeline, boundary kept": lambda tris, quads: run_pipeline(tris, preserve_boundary=True),
+    "run_pipeline, boundary may change": lambda tris, quads: run_pipeline(tris, preserve_boundary=False),
 }
 
 

@@ -79,14 +79,14 @@ def _interior_tris(q):
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_preserve_boundary_keeps_original_vertices(name):
+def test_default_keeps_every_boundary_vertex(name):
     m = _load(name)
-    q = run_pipeline(m, preserve_boundary=True)
+    q = run_pipeline(m)
     assert _lost(m, q) == 0
     assert _interior_tris(q) == 0
 
 
-# Default is MATLAB-faithful: cleanup_boundary_quads may drop boundary vertices.
+# preserve_boundary=False works like MATLAB: cleanup_boundary_quads may drop boundary vertices.
 # Measured counts on the bundled meshes; update if cleanup behavior changes.
 # Conforming sweep (SweepContext): a layer-0 leftover tri is closed by
 # bisecting its boundary edge at the midpoint, which leaves a flat
@@ -113,7 +113,7 @@ def test_preserve_boundary_keeps_original_vertices(name):
 # convex, and the worst scaled Jacobian is 0.41 (all re-measured).
 # The re-cut keeps new edges near the wanted size (503eac6): Block_O 5 -> 4,
 # annulus 21 -> 17 (re-measured before/after that change).
-DEFAULT_LOST = {
+LOST_LIKE_MATLAB = {
     "Block_O.14": 4,
     "annulus_200pts.fort.14": 17,
     "donut_domain.fort.14": 28,
@@ -122,8 +122,8 @@ DEFAULT_LOST = {
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_default_pipeline_loss_is_documented(name):
+def test_loss_without_preserve_boundary_is_documented(name):
     m = _load(name)
-    q = run_pipeline(m)
-    assert _lost(m, q) == DEFAULT_LOST[name]
+    q = run_pipeline(m, preserve_boundary=False)
+    assert _lost(m, q) == LOST_LIKE_MATLAB[name]
     assert _interior_tris(q) == 0

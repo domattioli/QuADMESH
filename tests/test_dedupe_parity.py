@@ -56,7 +56,7 @@ def _snapshot(path: Path) -> dict:
     from quadmesh import compute_quality_stats, run_pipeline
 
     mesh = CHILmesh.read_from_fort14(path)
-    stats = compute_quality_stats(run_pipeline(mesh))
+    stats = compute_quality_stats(run_pipeline(mesh, preserve_boundary=False))
     return {"mean": stats["mean"], "min": stats["min"], "n_elems": stats["n_elems"]}
 
 

@@ -7,7 +7,7 @@ Meshes: the four bundled with chilmesh, ``--rand N`` synthetic ones, and every
 python scripts/score_mesh_validity.py [--mode raw|full|fullpb|fan] [--names glob,...] [--rand N]
     [--corpus dir] [--json out] [--save dir]
 python scripts/score_mesh_validity.py --compare before.json after.json
-raw = tri2quad(mesh); full = run_pipeline(mesh); fullpb = run_pipeline(preserve_boundary=True); fan = fullpb + fan_valence4
+raw = tri2quad(mesh); full = run_pipeline(preserve_boundary=False); fullpb = run_pipeline(mesh); fan = fullpb + fan_valence4
 Columns: nq quads, nt triangles, itri interior triangles, inv signed area<=0, noncvx quads with a corner
 scaled Jacobian <= 1e-9 (inv included), low = 0<sj<0.2, sjmin, med median min-corner SJ, dbl directed edges used twice
 (overlap), hang hanging nodes, loops boundary loops in/out, bvlost input boundary vertices lost, dA relative area
@@ -128,7 +128,7 @@ def convert(P, T, mode, **kw):
     from quadmesh.pipeline import run_pipeline
     m = CHILmesh(connectivity=T, points=np.c_[P, np.zeros(len(P))])
     if mode == "raw": return tri2quad(m, **kw)
-    if mode == "full": return run_pipeline(m, **kw)
+    if mode == "full": return run_pipeline(m, preserve_boundary=False, **kw)
     if mode == "fullpb": return run_pipeline(m, preserve_boundary=True, **kw)
     if mode == "fan": return run_pipeline(m, preserve_boundary=True, fan_valence4=True, **kw)
     raise SystemExit(mode)
