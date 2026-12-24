@@ -177,10 +177,10 @@ def test_a_refused_quad_does_not_block_its_neighbour():
 
 
 @pytest.mark.parametrize("seed", range(3))
-def test_default_pipeline_keeps_the_square_a_square(seed):
+def test_cleanup_keeps_the_square_a_square(seed):
     """The collapse used to cut every corner that a flat quad touched: 2 to 4
     percent of the area on these meshes."""
-    out = run_pipeline(_square(seed, n=17))
+    out = run_pipeline(_square(seed, n=17), preserve_boundary=False)
     _assert_conforming(out, 1.0)
     for corner in ((0, 0), (1, 0), (1, 1), (0, 1)):
         assert _has_point(out, corner)
@@ -222,7 +222,7 @@ def test_shift_mode_does_not_turn_flat_quads_into_darts():
 def test_pipeline_stops_only_when_no_collapse_is_left(seed):
     """One cleanup pass skips every bad quad next to a collapsed one. The outer
     loop used to stop after five passes with removable flat quads left."""
-    out = run_pipeline(_square(seed, n=25))
+    out = run_pipeline(_square(seed, n=25), preserve_boundary=False)
     assert cleanup_boundary_quads(out).n_elems == out.n_elems
 
 
@@ -332,20 +332,20 @@ def test_routine_is_never_worse_and_leaves_its_input_alone(make, raw_options, op
         assert _area(out) == pytest.approx(_area(source), rel=1e-9)
 
 
-@pytest.mark.parametrize("options", [{}, {"preserve_boundary": True}], ids=["default", "preserve"])
+@pytest.mark.parametrize("keep", [False, True], ids=["cleaned", "kept"])
 @pytest.mark.parametrize("make", [
     lambda: _bundled("annulus_200pts.fort.14"), lambda: _bundled("donut_domain.fort.14"),
     lambda: _bundled("structuredMesh1.14"), lambda: _square(4, n=17), lambda: _annulus(4),
 ], ids=["annulus", "donut", "structured", "square", "ring"])
-def test_pipeline_leaves_no_poor_quad(make, options):
+def test_pipeline_leaves_no_poor_quad(make, keep):
     """The FEM pass pulled the vertices of a convex re-cut off their place: 14
     quads of the annulus had a scaled Jacobian under 0.2 (23 with every boundary
     vertex kept)."""
     source = make()
-    out = run_pipeline(source, **options)
+    out = run_pipeline(source, preserve_boundary=keep)
     assert _worst_sines(out).min() >= 0.2
     _assert_conforming(out)
-    if options:
+    if keep:
         for xy in source.points[np.unique(_outline(source)), :2]:
             assert _has_point(out, xy)
 
@@ -401,10 +401,11 @@ def test_lift_leaves_good_vertices_alone():
     {"refuse_boundary_merge": True, "truss_smooth": True},
     {"polygon": np.array([[-0.1, -0.1], [0.55, -0.1], [0.55, 1.1], [-0.1, 1.1]])},
 ], ids=["raw", "mixed", "mixed-truss", "polygon"])
-def test_pipeline_options_give_a_conforming_mesh(options):
+@pytest.mark.parametrize("keep", [False, True], ids=["cleaned", "kept"])
+def test_pipeline_options_give_a_conforming_mesh(options, keep):
     source = _square(3)
     points, rows = source.points.copy(), source.connectivity_list.copy()
-    out = run_pipeline(source, **options)
+    out = run_pipeline(source, preserve_boundary=keep, **options)
     assert np.array_equal(source.points, points) and np.array_equal(source.connectivity_list, rows)
     _assert_conforming(out)
     if "polygon" not in options:
@@ -421,8 +422,8 @@ def test_zero_outer_iterations_only_smooths():
     assert np.array_equal(out.connectivity_list, raw.connectivity_list)
 
 
-@pytest.mark.parametrize("options", [{}, {"preserve_boundary": True}], ids=["default", "preserve"])
-def test_water_depth_does_not_change_the_mesh(options):
+@pytest.mark.parametrize("keep", [False, True], ids=["cleaned", "kept"])
+def test_water_depth_does_not_change_the_mesh(keep):
     """The third coordinate is a depth. The test for a domain corner measured
     its angle in space, so a rough bed turned flat boundary vertices into
     corners and the flat quads stayed."""
@@ -430,6 +431,6 @@ def test_water_depth_does_not_change_the_mesh(options):
     rough = _bundled("donut_domain.fort.14")
     flat.points[:, 2] = 0.0
     rough.points[:, 2] = 50.0 * np.random.default_rng(0).random(rough.n_verts)
-    a, b = run_pipeline(flat, **options), run_pipeline(rough, **options)
+    a, b = (run_pipeline(m, preserve_boundary=keep) for m in (flat, rough))
     assert np.array_equal(a.connectivity_list, b.connectivity_list)
     assert np.allclose(a.points[:, :2], b.points[:, :2], rtol=0, atol=1e-9)

@@ -27,6 +27,7 @@ import quadmesh
 from quadmesh import pipeline
 from quadmesh._tri_removal import SweepContext, WorkingMesh
 from quadmesh.tri2quad import _boundary_edge_set
+from quadmesh.validation import validate_mesh_elements
 
 from test_conforming_sweep import (
     _area,
@@ -203,7 +204,13 @@ def test_run_pipeline_raises_on_interior_triangle(monkeypatch):
     assert ei.value.rows == pipeline.interior_triangle_rows(padded)
     assert ei.value.rows
     assert ei.value.mesh is padded
-    assert "interior triangle" in str(ei.value)
+    text = str(ei.value)
+    assert "interior triangle" in text
+    # It says where to look and what to call.
+    x, y = padded.points[padded.connectivity_list[ei.value.rows[0]], :2].mean(axis=0)
+    assert f"near x={x:.6g}, y={y:.6g}" in text
+    assert "validate_mesh_elements(mesh, forbid_interior_triangles=False)" in text
+    assert validate_mesh_elements(mesh, forbid_interior_triangles=False).ok
 
 
 def test_run_pipeline_passes_quad_output():

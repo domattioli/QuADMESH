@@ -589,9 +589,9 @@ def test_pipeline_gives_the_same_mesh_twice():
 
 
 @pytest.mark.parametrize("options", [
-    {}, {"preserve_boundary": True, "fan_valence4": True}, {"preserve_boundary": True, "refuse_boundary_merge": True},
-    {"preserve_boundary": True, "max_outer_iter": 0}, {"preserve_boundary": True, "do_post_process": False},
-], ids=["default", "fans", "triangles stay", "no topology passes", "sweep only"])
+    {"preserve_boundary": False}, {"fan_valence4": True}, {"refuse_boundary_merge": True},
+    {"max_outer_iter": 0}, {"do_post_process": False},
+], ids=["boundary may change", "fans", "triangles stay", "no topology passes", "sweep only"])
 def test_other_ways_do_not_use_the_pass(monkeypatch, options):
     def even_out(*args, **kwargs):
         raise AssertionError("called")

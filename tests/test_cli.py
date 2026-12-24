@@ -38,8 +38,9 @@ def test_cli_runs(tmp_path):
     assert reloaded.n_elems > 0
 
 
-def test_cli_preserve_boundary_flag(tmp_path):
-    """--preserve-boundary is accepted and keeps every input boundary vertex."""
+@pytest.mark.parametrize("flags, keeps", [
+    ([], True), (["--preserve-boundary"], True), (["--no-preserve-boundary"], False)])
+def test_cli_keeps_every_boundary_vertex_by_default(tmp_path, flags, keeps):
     import numpy as np
     from importlib import resources
     from scipy.spatial import cKDTree
@@ -50,8 +51,7 @@ def test_cli_preserve_boundary_flag(tmp_path):
     )
     out = tmp_path / "out.14"
     result = subprocess.run(
-        [sys.executable, "-m", "quadmesh.cli", str(src), "-o", str(out),
-         "--preserve-boundary"],
+        [sys.executable, "-m", "quadmesh.cli", str(src), "-o", str(out), *flags],
         capture_output=True, text=True, timeout=300,
     )
     assert result.returncode == 0, f"stderr: {result.stderr}"
@@ -61,7 +61,7 @@ def test_cli_preserve_boundary_flag(tmp_path):
     b = m.points[idx, :2]
     tol = 1e-9 * np.linalg.norm(m.points[:, :2].max(0) - m.points[:, :2].min(0))
     d, _ = cKDTree(q.points[:, :2]).query(b)
-    assert int((d > tol).sum()) == 0
+    assert (int((d > tol).sum()) == 0) == keeps
 
 
 DATA_DIR = Path(chilmesh.__file__).parent / "data"

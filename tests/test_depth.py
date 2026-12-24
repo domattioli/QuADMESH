@@ -100,7 +100,7 @@ CONVERSIONS = {
     "tri2quad, sweep only": lambda m: tri2quad(m, convex_quads=False),
     "tri2quad, fan": lambda m: tri2quad(m, fan_valence4=True),
     "pipeline": run_pipeline,
-    "pipeline, keep boundary": lambda m: run_pipeline(m, preserve_boundary=True),
+    "pipeline, boundary may change": lambda m: run_pipeline(m, preserve_boundary=False),
     "pipeline, fan": lambda m: run_pipeline(m, fan_valence4=True),
     "pipeline, truss": lambda m: run_pipeline(m, truss_smooth=True),
     "pipeline, no post-process": lambda m: run_pipeline(m, do_post_process=False),
@@ -235,7 +235,7 @@ def _two_basins(seed: int, left, right):
 
 @pytest.mark.parametrize("bed", SIDES)
 @pytest.mark.parametrize("how", ["tri2quad", "tri2quad, fan", "pipeline",
-                                 "pipeline, keep boundary", "post-process, repair"])
+                                 "pipeline, boundary may change", "post-process, repair"])
 def test_each_side_of_a_wall_keeps_its_own_bed(how, bed):
     """A node put on the wall lies on triangles of both sides."""
     left, right = SIDES[bed]
