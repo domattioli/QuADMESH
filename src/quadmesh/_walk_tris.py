@@ -136,7 +136,7 @@ def close_interior_tris(
                 r, s = ring[2:]
                 for tri, rest, quad in (((u, r, s), (v, u, s), [u, s, v, z]),
                                         ((r, s, v), (v, u, r), [u, r, v, z])):
-                    if min(_area(xy[list(tri)]), _area(xy[list(rest)])) <= 0.0:
+                    if min(corner_sines(xy[list(t)]).min() for t in (tri, rest)) <= FLAT_SINE:
                         continue
                     came = frozenset((quad[1], v if quad[1] == r else u))
                     step = _Place(tri, side, came, quad, place)
