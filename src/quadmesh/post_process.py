@@ -25,6 +25,7 @@ from chilmesh import CHILmesh
 from ._low_quads import improve_low_quads
 from .cleanup_boundary_quads import (
     FOLD_TOL,
+    _protected_mask,
     boundary_points,
     cleanup_boundary_quads,
     corner_sines,
@@ -103,13 +104,15 @@ def truss_smoother(
     n_iter: int = 200,
     deltat: float = 0.2,
     dptol: float = 1e-3,
+    protected_points=None,
 ) -> CHILmesh:
     """Spring-force mesh smoother via quad-to-4tri fan + frozen edge set.
 
     Splits each quad into 4 triangles sharing a centroid, extracts edge topology,
     then applies spring forces (distmesh2d-style) with frozen edges. Interior
-    nodes move; boundary nodes pinned. Returns a new mesh with original quad
-    vertices repositioned, centroids discarded. No element is folded by the move
+    nodes move; boundary nodes pinned, and so are nodes at one of the ``(n, 2)``
+    ``protected_points``. Returns a new mesh with original quad vertices
+    repositioned, centroids discarded. No element is folded by the move
     (``_safe_step``), triangles of a mixed mesh included.
     """
     p = mesh.points[:, :2].copy()
@@ -178,7 +181,8 @@ def truss_smoother(
 
     # Get boundary nodes
     edge_verts = mesh.edge2vert(mesh.boundary_edges())
-    boundary_nodes = np.unique(edge_verts.flatten()).astype(int)
+    pinned = _protected_mask(mesh, protected_points)
+    boundary_nodes = np.union1d(edge_verts.astype(int).ravel(), np.flatnonzero(pinned))
 
     # Pre-compute quad corner and centroid indices for inversion checking
     quad_corner_idx = quads  # (n_quads, 4)
@@ -303,14 +307,26 @@ def fem_smoother(
             short-circuits after one pass — see Note; QuADMESH #107).
         method: ``"fem"`` or a CHILmesh ``smooth_mesh`` method name.
     """
+    return _fem_smooth(mesh, n_iter, method, None)
+
+
+def _fem_smooth(mesh: CHILmesh, n_iter: int, method: str, protected_points) -> CHILmesh:
+    """``fem_smoother`` that also keeps the vertices at ``protected_points``.
+
+    The solver does not know about a protected interior vertex: it is put back
+    after the pass, and ``_safe_step`` keeps the elements around it valid. The
+    signature of the public function is a contract with other repositories, so
+    the argument is here only.
+    """
     mesh = _movable_copy(remove_unused_vertices(mesh))
     conn = np.asarray(mesh.connectivity_list, dtype=int)
 
     # Boundary vertices are pinned: direct_smoother holds them with a kinf
     # penalty (residual drift up to ~2e-10, not exactly zero) and chilmesh has
     # no fixed-vertices argument, so the exact input coordinates are restored
-    # after every pass.
-    _bidx = np.unique(mesh.edge2vert(mesh.boundary_edges()).ravel()).astype(int)
+    # after every pass. Protected vertices are restored with them.
+    _bidx = np.union1d(mesh.edge2vert(mesh.boundary_edges()).astype(int).ravel(),
+                       np.flatnonzero(_protected_mask(mesh, protected_points)))
     _bxy = np.asarray(mesh.points)[_bidx, :2].copy()
 
     for _ in range(n_iter):
@@ -324,7 +340,7 @@ def fem_smoother(
         except Exception as exc:
             warnings.warn(
                 f"fem_smoother stopped, a {method!r} pass failed: {exc}",
-                RuntimeWarning, stacklevel=2,
+                RuntimeWarning, stacklevel=3,
             )
             mesh.points[...] = before
             break
@@ -389,8 +405,10 @@ def _improve_topology(
         while inner < max_inner_iter:
             inner += 1
             n_before = mesh.n_elems
-            mesh = doublet_collapse(mesh, compute_layers=False)
-            mesh = quad_vertex_merge(mesh, compute_layers=False)
+            mesh = doublet_collapse(
+                mesh, compute_layers=False, protected_points=protected_points)
+            mesh = quad_vertex_merge(
+                mesh, compute_layers=False, protected_points=protected_points)
             if mesh.n_elems >= n_before:
                 break
 
@@ -436,12 +454,21 @@ def post_process_routine(
             drop boundary vertices).
         protected_points: (n, 2) coordinates to keep when
             ``preserve_boundary`` is True. Default None: use the boundary
-            of ``mesh`` as passed in.
+            of ``mesh`` as passed in. A vertex at one of them, interior ones
+            included, is neither moved nor deleted (``repair`` does not know
+            about them). A point without a vertex gives a RuntimeWarning.
     """
-    if preserve_boundary and protected_points is None:
-        protected_points = boundary_points(mesh)
     if not preserve_boundary:
+        if protected_points is not None:
+            warnings.warn("protected_points has no effect without preserve_boundary=True",
+                          RuntimeWarning, stacklevel=2)
         protected_points = None
+    elif protected_points is None:
+        protected_points = boundary_points(mesh)
+    else:
+        # The coordinates of the mesh itself, so that every step below matches.
+        kept = _protected_mask(mesh, protected_points)
+        protected_points = np.asarray(mesh.points)[kept, :2].copy()
     source = mesh
 
     def improve(m: CHILmesh) -> CHILmesh:
@@ -451,8 +478,8 @@ def post_process_routine(
 
     def smooth(m: CHILmesh) -> CHILmesh:
         if truss_smooth:
-            m = truss_smoother(m, fh=truss_fh)
-        return fem_smoother(m, n_iter=n_smooth_iter)
+            m = truss_smoother(m, fh=truss_fh, protected_points=protected_points)
+        return _fem_smooth(m, n_smooth_iter, "fem", protected_points)
 
     mesh = smooth(improve(mesh))
     # Smoothing moves the interior vertices, so a boundary collapse that would
