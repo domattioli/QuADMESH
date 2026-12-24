@@ -1,12 +1,12 @@
 # Share your mesh
 
-We are building an open collection of ADCIRC fort.14 meshes for testing mesh tools. Triangular, quadrilateral and mixed meshes of any size and region are welcome, from any generator (for example ADMESH, SMS or OceanMesh2D).
+The meshes go to [Valence](https://valence-one.vercel.app), a collection of ADCIRC fort.14 meshes for testing mesh tools. Triangular, quadrilateral and mixed meshes of any size and region are welcome, from any generator (for example ADMESH, SMS or OceanMesh2D).
 
 ## What to send
 
-Open an issue in this repository (https://github.com/domattioli/quadmesh/issues/new) with:
+Fill in the [share-a-mesh form](https://github.com/domattioli/QuADMESH/issues/new?template=share_mesh.yml) in this repository. The issue is public. The form asks for:
 
-1. The .14 file. Drag it into the upload box. For a large file, paste a download link instead.
+1. The .14 file, packed as .zip. For a large file, paste a download link instead.
 2. A license: CC-BY-4.0, CC0-1.0, ODbL-1.0, or other.
 3. The tool that generated the mesh.
 4. A short description: region, purpose, and resolution.

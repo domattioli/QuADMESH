@@ -59,7 +59,7 @@ python scripts/diagnose_bad_quads.py --mesh path/to/mesh.14 --tag mymesh
 
 `quadmesh-bench` runs several triangle-to-quad methods on the same mesh and prints one table per mesh. Each row reports element count, quad fraction, residual triangles (interior and boundary), skew mean, min and standard deviation, runtime, and the boundary vertices lost (input boundary vertices with no match in the output) and added (new output boundary vertices). A method that fails or is absent gets a row with its status; the run continues.
 
-[`0.3.0/results.md`](0.3.0/results.md) holds the table for the four bundled meshes. **It is from 2026-10-10, before every boundary vertex was kept and every quad was made convex; the current version gives other numbers.**
+[`0.3.0/results.md`](0.3.0/results.md) holds the table for the four bundled meshes. **It is from 2026-10-10, before every quad was made convex; the current version gives other numbers.**
 
 Gmsh Blossom-Quad and QuadriFlow are marked "requires user-installed tool": they run as subprocesses of an executable you install, and nothing from either tool ships in this package. Neither has a measured row. QuadriFlow remeshes from a cross field and may move or drop boundary vertices. Its Python route (`pyquadriflow`, installed by `quadmesh[bench-quadriflow]` on Linux and Windows only) is pre-alpha and not verified here.
 

@@ -27,10 +27,10 @@ Which Python function replaces which MATLAB file, and where the two differ. Item
 | `08_Quad_Vertex_Merge/QuadVertexMerge.m` | - | skip (legacy) |
 | `08_Quad_Vertex_Merge/QuadVertexMerge_v2.m` | `quad_vertex_merge.quad_vertex_merge` | done, with a quality guard that MATLAB does not have. MATLAB merges in index order and keeps the joined vertex at the first corner, which can fold a neighbour. Python places the vertex where the worst corner of its elements is best, skips a merge that would leave an element not strictly convex or poorer than both scaled Jacobian 0.2 and the worst element before, applies competing merges best result first, and collapses a doublet that the merge itself creates |
 | `10_Remove_Unused_Vertices/RemoveUnusedVertices.m` | `remove_unused.remove_unused_vertices` | done |
-| `11_FEM_Smoothing/FEMSmooth.m` | `post_process.fem_smoother` | done, with a guard that MATLAB does not have: vertices whose full move would fold an element or lower the worst corner of the mesh move less (`_safe_step`). Boundary vertices keep their exact coordinates |
+| `11_FEM_Smoothing/FEMSmooth.m` ([no longer in the archive](../archive/matlab/quadmesh/11_FEM_Smoothing/README.md)) | `post_process.fem_smoother` | done, with a guard that MATLAB does not have: vertices whose full move would fold an element or lower the worst corner of the mesh move less (`_safe_step`). Boundary vertices keep their exact coordinates |
 | `11_FEM_Smoothing/MCSmooth.m` | - | not ported |
 | `11_FEM_Smoothing/twoPartSmoother.m` | `post_process.fem_smoother` | done (FEM half only; `two_part_smoother` stays as a deprecated alias) |
-| `11_FEM_Smoothing/extdom_edges2.m` | `chilmesh.boundary_edges()` | done via chilmesh |
+| `11_FEM_Smoothing/extdom_edges2.m` (no longer in the archive) | `chilmesh.boundary_edges()` | done via chilmesh |
 | `99_In_Progress/*` | - | skip (drafts) |
 
 ## CHILmesh functions in use

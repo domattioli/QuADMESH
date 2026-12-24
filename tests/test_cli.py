@@ -39,8 +39,8 @@ def test_cli_runs(tmp_path):
 
 
 @pytest.mark.parametrize("flags, keeps", [
-    ([], True), (["--preserve-boundary"], True), (["--no-preserve-boundary"], False)])
-def test_cli_keeps_every_boundary_vertex_by_default(tmp_path, flags, keeps):
+    ([], False), (["--preserve-boundary"], True), (["--no-preserve-boundary"], False)])
+def test_cli_keeps_every_boundary_vertex_only_when_asked(tmp_path, flags, keeps):
     import numpy as np
     from importlib import resources
     from scipy.spatial import cKDTree
@@ -61,7 +61,26 @@ def test_cli_keeps_every_boundary_vertex_by_default(tmp_path, flags, keeps):
     b = m.points[idx, :2]
     tol = 1e-9 * np.linalg.norm(m.points[:, :2].max(0) - m.points[:, :2].min(0))
     d, _ = cKDTree(q.points[:, :2]).query(b)
-    assert (int((d > tol).sum()) == 0) == keeps
+    lost = int((d > tol).sum())
+    assert (lost == 0) == keeps
+    (line,) = [ln for ln in result.stdout.splitlines() if ln.startswith("boundary: ")]
+    assert ("all 100 boundary vertices" in line) if keeps else (f"{lost} of the 100" in line and "--preserve-boundary" in line)
+
+
+def test_loss_on_a_wall_is_counted_for_each_side():
+    """Two squares touch along x = 1, and each has its own vertices there. The output
+    lacks the middle vertex of one side, which a search for the nearest point misses."""
+    from quadmesh.benchmark._metrics import boundary_preservation
+    from quadmesh.cleanup_boundary_quads import count_lost_points
+
+    left = [(0, 0), (1, 0), (1, 0.5), (1, 1), (0, 1)]
+    right = [(1, 0), (2, 0), (2, 1), (1, 1), (1, 0.5)]
+    before = np.array(left + right, float)
+    tris = [(0, 1, 2), (0, 2, 4), (2, 3, 4), (5, 6, 9), (6, 7, 9), (7, 8, 9)]
+    rows = np.array([(0, 1, 2, 4), (2, 3, 4, 4), (5, 6, 7, 8)])
+    out = CHILmesh(rows, np.c_[before[[0, 1, 2, 3, 4, 5, 6, 7, 8]], np.zeros(9)])
+    assert count_lost_points(out, before) == 1
+    assert boundary_preservation(before, tris, before, rows) == (1, 0)
 
 
 DATA_DIR = Path(chilmesh.__file__).parent / "data"

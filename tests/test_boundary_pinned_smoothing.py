@@ -79,9 +79,9 @@ def _interior_tris(q):
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_default_keeps_every_boundary_vertex(name):
+def test_preserve_boundary_keeps_every_boundary_vertex(name):
     m = _load(name)
-    q = run_pipeline(m)
+    q = run_pipeline(m, preserve_boundary=True)
     assert _lost(m, q) == 0
     assert _interior_tris(q) == 0
 

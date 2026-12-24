@@ -16,6 +16,7 @@ if ~strcmp(CM.Type,'Mixed-Element')          	% Not used in mixed-element meshes
     boundaryMesh    = MCsmooth(boundaryMesh,plotProgress,3,CM.Layers.IV{1});
     
     % Create smoothed mesh from interior elements via FEMSmoother.
+    % That file is not in this archive: see README.md in this folder.
     interiorMesh    = CHILmesh(CM.ConnectivityList(setdiff(...
         1:CM.nElems,ElemIDs(iElemIDs)),:),CM.Points);
     interiorMesh    = RemoveUnusedVertices(interiorMesh,CM.Layers.OV{1});

@@ -25,7 +25,7 @@ SNAPSHOT = {
     'InteriorTriangleError': "(mesh: 'CHILmesh', rows) -> 'None'",
     '__version__': None,
     'create_quad_domain': "(mesh: 'CHILmesh', polygon: 'Optional[PolygonInput]' = None) -> 'CHILmesh'",
-    'run_pipeline': "(mesh: 'CHILmesh', polygon: 'Optional[np.ndarray]' = None, can_remove_edges: 'bool' = True, n_smooth_iter: 'int' = 3, do_post_process: 'bool' = True, max_outer_iter: 'int' = 5, max_inner_iter: 'int' = 5, method: 'str' = 'quadmesh+', truss_smooth: 'bool' = False, truss_fh=None, refuse_boundary_merge: 'bool' = False, preserve_boundary: 'bool' = True, fan_valence4: 'bool' = False) -> 'CHILmesh'",
+    'run_pipeline': "(mesh: 'CHILmesh', polygon: 'Optional[np.ndarray]' = None, can_remove_edges: 'bool' = True, n_smooth_iter: 'int' = 3, do_post_process: 'bool' = True, max_outer_iter: 'int' = 5, max_inner_iter: 'int' = 5, method: 'str' = 'quadmesh+', truss_smooth: 'bool' = False, truss_fh=None, refuse_boundary_merge: 'bool' = False, preserve_boundary: 'bool' = False, fan_valence4: 'bool' = False) -> 'CHILmesh'",
 }
 
 
