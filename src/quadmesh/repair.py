@@ -391,6 +391,61 @@ def _exterior_ring(rings: list[tuple[int, ...]]) -> list[int]:
     return ring if len(ring) == n_exterior else []
 
 
+def _covers(
+    tris: list[tuple[int, int, int]],
+    ring: list[int],
+    rings: list[tuple[int, ...]],
+    pts: np.ndarray,
+) -> bool:
+    """True when a remesh covers every element that it replaces.
+
+    Elements that overlap can use an edge twice from the same side. It then
+    counts as an inner edge, and the exterior ring cuts away what lies behind
+    it: a square with one of its halves in the table has the outline of the
+    other half.
+
+    Args:
+        tris: The triangulated inside of ``ring``.
+        ring: Vertex IDs of the exterior ring.
+        rings: Vertex IDs per old element.
+        pts: (n_verts, 2+) points.
+    """
+    xy = pts[:, :2]
+    corners = [xy[list(t)] for t in tris]
+    size2 = float((np.ptp(xy[[v for e in rings for v in e]], axis=0) ** 2).sum())
+    for old in rings:
+        for piece in _lobes(xy[list(old)]):
+            covered = sum(_common_area(t, piece) for t in corners)
+            if covered < abs(signed_area_polygon(piece)) - 1e-9 * size2:
+                return False
+    # A vertex on the outline that is not in the ring would leave the boundary.
+    start = xy[ring]
+    along = np.roll(start, -1, axis=0) - start
+    for v in {v for e in rings for v in e}.difference(ring):
+        t = np.clip(((xy[v] - start) * along).sum(axis=1) / (along**2).sum(axis=1), 0.0, 1.0)
+        gap2 = ((start + t[:, None] * along - xy[v]) ** 2).sum(axis=1)
+        if gap2.min() <= 1e-18 * size2:
+            return False
+    return True
+
+
+def _lobes(poly: np.ndarray) -> list[np.ndarray]:
+    """The two triangles that a crossing quad covers; else ``[poly]``."""
+    if len(poly) != 4 or not _is_bowtie(poly):
+        return [poly]
+    for k in (0, 1):  # sides k and k + 2 cross
+        a, b, c, d = np.roll(poly, -k, axis=0)
+        u, v = b - a, d - c
+        whole = u[0] * v[1] - u[1] * v[0]
+        if whole != 0:
+            f = ((c[0] - a[0]) * v[1] - (c[1] - a[1]) * v[0]) / whole
+            g = ((c[0] - a[0]) * u[1] - (c[1] - a[1]) * u[0]) / whole
+            if 0 <= f <= 1 and 0 <= g <= 1:
+                x = a + f * u
+                return [np.array([x, b, c]), np.array([x, d, a])]
+    return [poly]
+
+
 def _remesh_cluster(
     rings: list[tuple[int, ...]],
     pts: np.ndarray,
@@ -406,7 +461,8 @@ def _remesh_cluster(
     Returns:
         New elements (3 or 4 IDs), or an empty list when the remesh would
         not be an improvement: the ring is not one simple polygon, an element
-        would have no area, or there would be more interior triangles or more
+        would have no area, the old elements cover area or a corner that the
+        ring leaves out, or there would be more interior triangles or more
         concave or crossing quads than before.
     """
     ring = _exterior_ring(rings)
@@ -416,6 +472,8 @@ def _remesh_cluster(
     areas = [signed_area_polygon(pts[list(t), :2]) for t in tris]
     total = abs(signed_area_polygon(pts[ring, :2]))
     if min(areas) <= 0 or abs(sum(areas) - total) > 1e-9 * total:
+        return []
+    if not _covers(tris, ring, rings, pts):
         return []
     new = _merge_tri_pairs_to_quads(tris, pts)
 
