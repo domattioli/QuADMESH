@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 import numpy as np
 
@@ -66,38 +66,69 @@ def interior_triangle_rows(mesh: CHILmesh) -> list:
     ]
 
 
-def _low_places(mesh: CHILmesh) -> np.ndarray:
-    """Middles of the elements with a corner sine under ``LOW_QUALITY``."""
+def _poor_quads(mesh: CHILmesh) -> Tuple[np.ndarray, int]:
+    """Middles of the quads with a corner sine under ``LOW_QUALITY``, and how many quads
+    are not strictly convex.
+
+    A strictly convex quad that fills a sharp corner of the outline does not count: the
+    corner is as sharp in every quad mesh."""
     from .cleanup_boundary_quads import LOW_QUALITY, corner_sines
-    low = corner_sines(mesh.points, mesh.connectivity_list).min(axis=1) < LOW_QUALITY
-    return mesh.points[mesh.connectivity_list[low]][:, :, :2].mean(axis=1)
+    from .convexify import FLAT_SINE
+    conn, xy = mesh.connectivity_list, mesh.points[:, :2]
+    corner = xy[conn]
+    ahead, behind = (np.roll(corner, k, axis=1) - corner for k in (-1, 1))
+    alone = np.bincount(conn.ravel(), minlength=len(xy))[conn] == 1
+    sines = corner_sines(xy, conn)
+    sharp = alone & (sines < LOW_QUALITY) & ((ahead * behind).sum(axis=2) > 0)
+    flat = sines.min(axis=1) <= FLAT_SINE
+    poor = flat | ((sines.min(axis=1) < LOW_QUALITY) & ~sharp.any(axis=1))
+    return corner[poor].mean(axis=1), int(flat.sum())
 
 
-# Where the evened-out mesh has a poor quad in the end, the sweep stays as it was within
-# these distances, in edge lengths, one after the other.
+# Where the pass itself makes a poor quad, the sweep stays as it was within these
+# distances, in edge lengths, one after the other.
 LEFT_ALONE = (3.0, 6.0, 12.0)
 
 
 def _finish_evened(quad: CHILmesh, domain: CHILmesh, protected, finish: Callable) -> CHILmesh:
-    """``finish`` of ``quad`` after ``even_out``. A place that ends with a poor quad is
-    left out and all is done again. When no try is free of poor quads, the result with
-    the fewest is taken, also from ``quad`` as it is."""
-    from ._regular import even_out
+    """``finish`` of ``quad`` after ``even_out``.
+
+    If that has a poor quad, ``quad`` is also finished as it is, to compare. A place that
+    is poor only after ``even_out`` is left out and all is done again. The result with the
+    fewest quads that are not convex is taken, then the one with the fewest poor quads,
+    then the one with the least left out."""
+    from ._regular import _wanted_size, even_out
     from .convexify import convexify_quads
-    leave: list = []
-    results = []
-    for radius in (*LEFT_ALONE, None):
+
+    def rate(mesh: CHILmesh):
+        places, flat = _poor_quads(mesh)
+        return (flat, len(places)), places
+
+    even = even_out(quad, domain, protected)
+    out = finish(convexify_quads(even))
+    grade, places = rate(out)
+    if not len(places) or even is quad:
+        return out
+    plain = finish(convexify_quads(quad))
+    limit, known = rate(plain)
+    tried, results, leave = [quad, even], [(grade, out)], []
+    for radius in LEFT_ALONE:
+        if not len(places):
+            break
+        gap = np.hypot(*(places[:, None] - known[None]).transpose(2, 0, 1)).min(axis=1, initial=np.inf)
+        new = places[gap > LEFT_ALONE[0] * _wanted_size(domain, places)]
+        if not len(new) and grade <= limit:
+            break  # the same places are poor without the pass
+        leave += [(place, radius) for place in (new if len(new) else places)]
         even = even_out(quad, domain, protected, leave)
+        if any(np.array_equal(even.connectivity_list, m.connectivity_list)
+               and np.array_equal(even.points[:, :2], m.points[:, :2]) for m in tried):
+            continue
+        tried.append(even)
         out = finish(convexify_quads(even))
-        low = _low_places(out)
-        if not len(low) or even is quad:
-            return out
-        results.append((len(low), len(results), out))
-        if radius is not None:
-            leave += [(place, radius) for place in low]
-    out = finish(convexify_quads(quad))
-    results.append((len(_low_places(out)), -1, out))
-    return min(results, key=lambda r: r[:2])[2]
+        grade, places = rate(out)
+        results.append((grade, out))
+    return min([*results, (limit, plain)], key=lambda r: r[0])[1]
 
 
 def run_pipeline(
@@ -135,7 +166,9 @@ def run_pipeline(
             triangles instead of degenerate quads.
         preserve_boundary: If True, keep every boundary vertex of the input
             mesh. Boundary-quad cleanup skips collapses and shifts that would
-            delete or move one. Default False (MATLAB-faithful).
+            delete or move one, and the sweep is evened out first. That step makes
+            the run take about two to three times as long, and longer when it has
+            to be repeated because of poor quads. Default False (MATLAB-faithful).
         fan_valence4: If True, close a leftover triangle on an interior ring
             edge with a valence-4 fan instead of a plain bisect (#133).
             Default False: output unchanged.
@@ -182,6 +215,10 @@ def run_pipeline(
 
     if even:
         quad = _finish_evened(quad, domain, protected, finish)
+        # The pass builds its mesh without layers, and post-processing adds them only
+        # when it changes something. The result has layers in every other way.
+        if quad.n_layers == 0 and quad.n_elems:
+            quad.peel_layers()
     elif do_post_process:
         quad = finish(quad)
     quad = carry_depth(mesh, quad)

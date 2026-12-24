@@ -234,30 +234,209 @@ def test_poor_quad_costs_only_its_place(sweep, monkeypatch):
     near = quads.points[np.hypot(*(quads.points[:, :2] - place).T).argsort()[:6]]
     tries = []
 
-    def low_places(mesh):
+    def poor_quads(mesh):
         tries.append(mesh)
-        return np.empty((0, 2)) if _is_at(mesh, near).all() else place[None]
+        return (np.empty((0, 2)) if _is_at(mesh, near).all() else place[None]), 0
 
-    monkeypatch.setattr(pipeline, "_low_places", low_places)
+    monkeypatch.setattr(pipeline, "_poor_quads", poor_quads)
     out = pipeline._finish_evened(quads, tris, None, lambda mesh: mesh)
-    assert out is tries[-1] and 1 < len(tries) <= 1 + len(pipeline.LEFT_ALONE)
+    # First the pass everywhere, then the mesh without it, then the place left out.
+    assert out is tries[-1] and 2 < len(tries) <= 2 + len(pipeline.LEFT_ALONE)
     kept = np.array([_is_at(quads, out.points[row]).all() for row in out.connectivity_list])
     assert 0 < kept.sum() < 0.6 * out.n_elems, "one place is left out, not all"
 
 
-@pytest.mark.parametrize("counts, best", [((3, 2, 2, 3, 1), 4), ((3, 1, 2, 3, 2), 1), ((2, 2, 2, 2, 2), 4)])
-def test_result_with_fewest_poor_quads_when_none_is_free_of_them(sweep, monkeypatch, counts, best):
-    """The last of the five results is made without the pass; it wins a tie."""
+# (not convex, poor) of the results: with the pass, without it, then with the pass and
+# a place left out with each of the three radii.
+@pytest.mark.parametrize("grades, best", [
+    (((0, 3), (0, 1), (0, 2), (0, 2), (0, 3)), 1),  # without the pass is really better
+    (((0, 3), (0, 2), (0, 2), (0, 2), (0, 3)), 2),  # a tie: the pass, least left out
+    (((0, 2), (0, 2), (0, 2), (0, 2), (0, 2)), 0),
+    (((1, 1), (0, 9), (1, 1), (0, 9), (0, 9)), 3),  # convex quads come first
+    (((1, 1), (0, 9), (1, 1), (1, 1), (2, 2)), 1),
+])
+@pytest.mark.parametrize("sweep", ["donut"], indirect=True)
+def test_best_result_when_none_is_free_of_poor_quads(sweep, monkeypatch, grades, best):
+    tris, quads = sweep
+    here = quads.points[0, :2]
+    there = quads.points[np.hypot(*(quads.points[:, :2] - here).T).argmax(), :2]
+    given = []
+
+    def poor_quads(mesh):
+        given.append(mesh)
+        flat, poor = grades[len(given) - 1]
+        return np.tile(there if len(given) == 2 else here, (poor, 1)), flat
+
+    monkeypatch.setattr(pipeline, "_poor_quads", poor_quads)
+    out = pipeline._finish_evened(quads, tris, None, lambda mesh: mesh)
+    assert len(given) == 5 and out is given[best]
+
+
+def test_one_quad_without_area_is_worse_than_two_poor_ones(sweep):
+    """The first result has one quad with a corner of 180 degrees, every later one has
+    two convex quads with a corner of 174 degrees."""
+    tris, quads = sweep
+    flat, poor = ((0, 0), (1, 0), (2, 0), (1, 1)), ((0, 0), (1, -0.05), (2, 0), (1, 1))
+    first = _separate(flat, ((5, 0), (6, 0), (6, 1), (5, 1)))
+    later = _separate(poor, np.array(poor) + (5, 0))
+    calls = []
+    out = pipeline._finish_evened(quads, tris, None, lambda mesh: calls.append(1) or (later if calls[1:] else first))
+    assert out is later
+
+
+def _separate(*quads):
+    points = np.array(quads, float).reshape(-1, 2)
+    return CHILmesh(np.arange(len(points)).reshape(-1, 4), np.c_[points, np.zeros(len(points))])
+
+
+def test_place_that_is_poor_without_the_pass_too_costs_one_more_run(sweep, monkeypatch):
     tris, quads = sweep
     given = []
 
-    def low_places(mesh):
+    def poor_quads(mesh):
         given.append(mesh)
-        return quads.points[: counts[len(given) - 1], :2]
+        return quads.points[:1, :2], 0
 
-    monkeypatch.setattr(pipeline, "_low_places", low_places)
+    monkeypatch.setattr(pipeline, "_poor_quads", poor_quads)
     out = pipeline._finish_evened(quads, tris, None, lambda mesh: mesh)
-    assert len(given) == 5 and out is given[best]
+    assert len(given) == 2 and out is given[0]
+
+
+def test_result_that_was_there_before_is_not_finished_again(sweep, monkeypatch):
+    """With every quad left out the pass gives the sweep back, for each radius."""
+    tris, quads = sweep
+    middle = quads.points[quads.connectivity_list][:, :, :2].mean(axis=1)
+    given = []
+
+    def poor_quads(mesh):
+        given.append(mesh)
+        return (np.empty((0, 2)), 0) if len(given) == 2 else (middle, 1)
+
+    monkeypatch.setattr(pipeline, "_poor_quads", poor_quads)
+    out = pipeline._finish_evened(quads, tris, None, lambda mesh: mesh)
+    assert len(given) == 2 and out is given[1]
+
+
+# -- sharp corners of the outline ------------------------------------------------------
+
+
+def test_quad_that_fills_a_sharp_corner_is_not_poor():
+    # 6 degrees at the first vertex.
+    assert _worst_and_poor(_separate(((0, 0), (10, 0), (11, 0.5), (10, 1)))) == (True, 0, 0)
+    # The same corner, but the quad is flat or folds back at the third vertex.
+    assert _worst_and_poor(_separate(((0, 0), (10, 0), (10, 0.5), (10, 1)))) == (True, 1, 1)
+    assert _worst_and_poor(_separate(((0, 0), (10, 0), (9, 0.5), (10, 1)))) == (True, 1, 1)
+    # No sharp corner, but one of 175 degrees: another quad mesh can have a better one.
+    assert _worst_and_poor(_separate(((0, 0), (1, -0.05), (2, 0), (1, 1)))) == (True, 1, 0)
+
+
+def test_two_quads_in_a_sharp_corner_are_poor():
+    points = np.array([(0, 0), (10, -1), (11, -0.5), (10, 0), (11, 0.5), (10, 1)], float)
+    mesh = CHILmesh(np.array([[0, 1, 2, 3], [0, 3, 4, 5]]), np.c_[points, np.zeros(6)])
+    assert _worst_and_poor(mesh) == (True, 2, 0)
+
+
+def _worst_and_poor(mesh):
+    """Whether a corner sine is under the limit, the poor quads, those not convex."""
+    places, flat = pipeline._poor_quads(mesh)
+    return corner_sines(mesh.points, mesh.connectivity_list).min() < LOW_QUALITY, len(places), flat
+
+
+def _with_sharp_corners(sides, hole=False):
+    """8 by 6 unit squares, cut along changing diagonals, inner vertices moved, and one
+    triangle with a corner of 8 degrees on each edge of ``sides``. With ``hole`` 2 by 2
+    squares are missing and a corner of 8 degrees reaches into the hole."""
+    nx, ny = 8, 6
+    rng = np.random.default_rng(1)
+    points = np.array([(x, y) for y in range(ny + 1) for x in range(nx + 1)], float)
+    inside = ((points > 0) & (points < (nx, ny))).all(axis=1)
+    if hole:
+        inside &= ~((points >= 3) & (points <= 5)).all(axis=1)
+    points[inside] += rng.uniform(-0.25, 0.25, (int(inside.sum()), 2))
+    rows = []
+    for j in range(ny):
+        for i in range(nx):
+            if hole and i in (3, 4) and j in (3, 4):
+                continue
+            a = j * (nx + 1) + i
+            b, c, d = a + 1, a + nx + 2, a + nx + 1
+            rows += [(a, b, c), (a, c, d)] if rng.random() < 0.5 else [(a, b, d), (b, c, d)]
+    points = points.tolist()
+    # The outline runs from the first to the second vertex, the corner lies outside.
+    places = {"right": ((8, 2), (8, 3), (15, 2.5)), "left": ((0, 4), (0, 3), (-7, 3.5)),
+              "top": ((4, 6), (3, 6), (3.5, 13))}
+    for side in sides:
+        a, b, tip = places[side]
+        rows.append((a[1] * (nx + 1) + a[0], len(points), b[1] * (nx + 1) + b[0]))
+        points.append(tip)
+    if hole:
+        # The edge from (3, 3) to (3, 4) gets two more vertices, the corner stands on them.
+        a, b = 3 * (nx + 1) + 3, 4 * (nx + 1) + 3
+        r = next(k for k, t in enumerate(rows) if a in t and b in t)
+        (c,) = set(rows.pop(r)) - {a, b}
+        n = len(points)
+        points += [(3, 3.4), (3, 3.66), (3 + 0.13 / np.tan(np.radians(4)), 3.53)]
+        rows += [(a, n, c), (n, n + 1, c), (n + 1, b, c), (n, n + 2, n + 1)]
+        used = sorted({v for t in rows for v in t})
+        at = {v: k for k, v in enumerate(used)}
+        rows, points = [[at[v] for v in t] for t in rows], [points[v] for v in used]
+    return CHILmesh(np.array(rows), np.c_[np.array(points, float), np.zeros(len(points))])
+
+
+# ``runs``: with an odd number of triangles the sweep inserts a vertex on the outline. Beside
+# a sharp corner that gives a second poor quad, also in the result without the pass. One
+# more run finds that out.
+@pytest.mark.parametrize("sides, hole, runs", [
+    (["top"], False, 1),
+    (["right"], False, 2),
+    (["right", "left", "top"], False, 2),
+    ([], True, 1),
+    (["left", "top"], True, 1),
+])
+def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs):
+    """A corner of 8 degrees leaves a low quad in every result. The pass stays on in
+    the rest of the mesh, and the mesh costs at most one more complete run."""
+    tris = _with_sharp_corners(sides, hole)
+    plain = pipeline.post_process_routine(
+        tri2quad(tris), preserve_boundary=True, protected_points=boundary_points(tris))
+    p = score_script.score(tris, plain)
+    done = []
+    finish = pipeline.post_process_routine
+    monkeypatch.setattr(pipeline, "post_process_routine", lambda *a, **k: done.append(1) or finish(*a, **k))
+    s = score_script.score(tris, run_pipeline(tris, preserve_boundary=True))
+    assert len(done) == runs
+    assert (s["ncvx"], s["lost"]) == (0, 0) and abs(s["area %"]) < 1e-9
+    assert len(sides) + hole <= s["<0.2"] <= p["<0.2"]
+    assert s["quads"] < 0.8 * p["quads"]
+    assert s["val4 %"] > p["val4 %"] + 10
+    assert s["short %"] < 0.5 * p["short %"]
+
+
+# -- what the result carries -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("layered", [True, False])
+@pytest.mark.parametrize("name", ["two triangles", "structured"])
+def test_result_has_layers_and_the_rest_of_a_mesh(name, layered):
+    """Also when post-processing has nothing to do, and for a mesh read without layers."""
+    if name == "structured":
+        given = BUNDLED[name]()
+        rows, points = np.array(given.connectivity_list), np.array(given.points, float)
+    else:
+        rows, points = np.array([[0, 1, 2], [0, 2, 3]]), np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0.0)])
+    points[:, 2] = 4 + 0.1 * points[:, 0]
+    mesh = CHILmesh(rows, points, grid_name="my grid", compute_layers=layered, compute_adjacencies=True)
+    out = run_pipeline(mesh, preserve_boundary=True)
+    fresh = CHILmesh(np.array(out.connectivity_list), np.array(out.points))
+    assert out.n_layers == fresh.n_layers > 0
+    assert out.layers.keys() == fresh.layers.keys()
+    for kind, lists in fresh.layers.items():
+        assert len(out.layers[kind]) == len(lists)
+        assert all(np.array_equal(a, b) for a, b in zip(out.layers[kind], lists, strict=True)), kind
+    assert out.adjacencies.keys() == fresh.adjacencies.keys()
+    assert np.array_equal(out.edge2vert(np.arange(out.n_edges)), fresh.edge2vert(np.arange(fresh.n_edges)))
+    assert out.grid_name == "my grid" and out.type == fresh.type
+    assert np.allclose(out.points[:, 2], 4 + 0.1 * out.points[:, 0], rtol=0, atol=1e-9)
 
 
 def test_mesh_with_triangle_or_touching_outlines_is_returned_as_it_is():
