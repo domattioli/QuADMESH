@@ -36,14 +36,17 @@ MAX_STRIP = 14
 STRIPS_TRIED = 6
 # Sweeps of the averaging that finds new places for the vertices of a change.
 RELAX_SWEEPS = 5
-# Largest patch that is cut again, in quads, how many cuts get a full trial, and
-# the largest outline that may get a new vertex inside.
+# Largest patch that is cut again, in quads, and the largest outline that may get a
+# new vertex inside.
 PATCH_QUADS = 4
-RECUTS_TRIED = 8
-CLOSED_TRIED = 3
-EVEN_TRIED = 8
-STOP = 0
 STAR_CORNERS = 10
+# Full trials at one vertex: cuts of patches, among them cuts that leave the valences
+# as good as they are, and quads that are closed.
+RECUTS_TRIED, EVEN_TRIED, CLOSED_TRIED = 8, 4, 3
+# A change must gain ``LEAST``. The quads around it, which only get other places, may
+# give at most the share ``SAVED`` of their cost to that; this rules most changes out
+# before their new places are known.
+LEAST, SAVED = 0.1, 0.3
 # Longest walk along the outline, and the cost that it may run up on the way.
 WALK = 8
 WALK_LOSS = 4.0
@@ -75,7 +78,10 @@ class QuadNet:
         self.left: Dict[Tuple[int, int], int] = {}  # quad on the left of an edge
         self.next_row = 0
         self.undo: list = []
-        self.failed: Set[tuple] = set()  # cuts that were tried in vain
+        # Tried in vain. Each entry holds until one of its quads goes.
+        self.failed: Set[tuple] = set()  # cuts of patches
+        self.no_step: Dict[int, frozenset] = {}  # quads near a vertex without a small change
+        self.no_strip: Dict[int, Set[int]] = {}  # quads that were searched from a vertex
         self.table = np.zeros(0)  # valence costs for 0 to 15 quads, one block for each kind of vertex
         self.block: Dict[Tuple[int, bool], int] = {}
         # Known until something changes nearby:
@@ -144,7 +150,7 @@ class QuadNet:
             out = self.cell[v] = frozenset(w for r in self.at.get(v, ()) for w in self.rows[r])
         return out
 
-    def _wide(self, v: int) -> frozenset:
+    def nearby(self, v: int) -> frozenset:
         out = self.wide.get(v)
         if out is None:
             out = self.wide[v] = frozenset().union(*(self.at[w] for w in self._cell(v)))
@@ -275,10 +281,13 @@ class QuadNet:
                 gone.add(v)
         if not gone.isdisjoint(self.keep):
             return None
-        before = frozenset().union(*map(self._wide, touched)).union(dead)
-        gain += sum(map(self._price, sorted(before)))
-        if gain < least:
-            return None  # even perfect shapes would not be enough
+        before = frozenset().union(*map(self.nearby, touched)).union(dead)
+        rest = sorted(before.difference(dead))
+        gain += sum(map(self._price, dead))
+        around = sum(map(self._price, rest))
+        if gain + SAVED * around < least:
+            return None
+        gain += around
 
         for v in touched - gone:
             quads = ring.setdefault(v, [])
@@ -315,7 +324,7 @@ class QuadNet:
             size.append(sum(size[w] for w in nb) / len(nb))
         self._average(joined, xy, RELAX_SWEEPS)
         change = None
-        for q in (*rows, *(self.rows[r] for r in sorted(before.difference(dead)))):
+        for q in (*rows, *(self.rows[r] for r in rest)):
             gain -= self.quad_cost(q, xy, size)
             if gain < least:
                 break
@@ -438,12 +447,13 @@ class QuadNet:
 # -- strips between two middle vertices ------------------------------------------
 
 
-def _strips(net: QuadNet, start: int) -> List[List[Tuple[int, int]]]:
+def _strips(net: QuadNet, start: int) -> Tuple[List[List[Tuple[int, int]]], Set[int]]:
     """Cheap ways through the quads from ``start`` to other vertices of the outline
-    that may go, as lists of vertex pairs to merge."""
+    that may go, as lists of vertex pairs to merge, and the quads that were searched."""
     first = ((net.behind[start], start), (start, net.ahead[start]))
     heap = [(0.0, k, edge, None, 0) for k, edge in enumerate(first)]
     count, back, out = 2, {}, []
+    searched = set()
     while heap and len(out) < STRIPS_TRIED:
         cost, _, edge, prev, n = heapq.heappop(heap)
         if edge in back:
@@ -456,6 +466,7 @@ def _strips(net: QuadNet, start: int) -> List[List[Tuple[int, int]]]:
                 path.append(back[path[-1]])
             out.append(path)
             continue
+        searched.add(r)
         if n >= MAX_STRIP:
             continue
         q = net.rows[r]
@@ -470,7 +481,7 @@ def _strips(net: QuadNet, start: int) -> List[List[Tuple[int, int]]]:
             off = abs(len(net.at[u]) + len(net.at[v]) - net.ideal.get(u, 4) - net.ideal.get(v, 4))
             heapq.heappush(heap, (cost + 1.0 + turn + 0.5 * off, count, (u, v), edge, n + 1))
             count += 1
-    return out
+    return out, searched
 
 
 def _close_strips(net: QuadNet) -> int:
@@ -480,9 +491,15 @@ def _close_strips(net: QuadNet) -> int:
     while True:
         found = []
         for v in sorted(w for w in net.ahead if w not in net.keep):
-            best = max((c for c in (net.merge(p) for p in _strips(net, v)) if c is not None),
-                       key=lambda c: c.gain, default=None)
-            if best is not None:
+            if v in net.no_strip and net.no_strip[v] <= net.rows.keys():
+                continue
+            best = None
+            strips, searched = _strips(net, v)
+            for pairs in strips:
+                best = net.merge(pairs, LEAST if best is None else best.gain) or best
+            if best is None:
+                net.no_strip[v] = searched
+            else:
                 found.append((-round(best.gain, 9), v, best))
         changed: Set[int] = set()
         for _, _, c in sorted(found, key=lambda t: t[:2]):
@@ -558,9 +575,13 @@ def _recuts(net: QuadNet, v: int, best: Optional[_Change], least: float) -> Opti
         ways = _ways(n)
         for w in {w for _, loop, _ in group for w in loop}.difference(now):
             now[w] = net.costs_at(w) + len(net.at[w])
-        here = np.array([[now[w] for w in loop] for _, loop, _ in group])[:, None]
-        then = here - np.array([count for _, _, count in group])[:, None] + ways.count
-        gains.append(net.table.take(here).sum(axis=2) - net.table.take(then).sum(axis=2) - ways.inner)
+        here = np.array([[now[w] for w in loop] for _, loop, _ in group])
+        cost = net.table.take(here).sum(axis=1)
+        if n > 6:  # one irregular corner cannot go, and small patches move it as well
+            keep = np.flatnonzero(cost >= 2)
+            group, here, cost = [group[k] for k in keep.tolist()], here[keep], cost[keep]
+        then = (here - np.array([count for _, _, count in group], dtype=int).reshape(-1, n))[:, None] + ways.count
+        gains.append(cost[:, None] - net.table.take(then).sum(axis=2) - ways.inner)
         groups.append((group, ways))
     if not gains:
         return best
@@ -576,7 +597,7 @@ def _recuts(net: QuadNet, v: int, best: Optional[_Change], least: float) -> Opti
         p, i = divmod(at - int(start[g]), len(ways.cells))
         rows, loop, _ = group[p]
         n, value = len(loop), float(gain[at])
-        if value <= 0 and tried >= EVEN_TRIED or STOP and best is not None and value <= best.gain:
+        if value <= 0 and tried >= EVEN_TRIED:
             break
         if value == 0 and ways.sets[i] == {frozenset(loop.index(w) for w in net.rows[r]) for r in rows}:
             continue  # the quads as they are
@@ -621,16 +642,14 @@ def _opens(net: QuadNet, v: int):
             yield [s[0] for s in side], rows, (net.xy[v],)
 
 
-def _best_step(net: QuadNet, v: int, least: float = 1e-6) -> Optional[_Change]:
+def _best_step(net: QuadNet, v: int, least: float) -> Optional[_Change]:
     """The small change around ``v`` that gains most, at least ``least``."""
     best = _recuts(net, v, None, least)
     closed = []
     for r in sorted(net.at[v]):
         a, b, c, d = net.rows[r]
         closed += [(net.closing(a, c, b, d), r, (a, c)), (net.closing(b, d, a, c), r, (b, d))]
-    for value, _, pair in sorted(closed)[:CLOSED_TRIED]:
-        if STOP and best is not None and -value <= best.gain:
-            break
+    for _, _, pair in sorted(closed)[:CLOSED_TRIED]:
         best = net.merge([pair], least if best is None else best.gain) or best
     for dead, rows, new in _opens(net, v):
         best = net.attempt(dead, rows, new, least if best is None else best.gain) or best
@@ -645,8 +664,12 @@ def _local_steps(net: QuadNet, rounds: int = 20) -> int:
         for v in sorted(todo):
             if v not in net.at or not net.off(v):
                 continue
-            best = _best_step(net, v)
-            if best is not None:
+            if net.no_step.get(v) == net.nearby(v):
+                continue
+            best = _best_step(net, v, LEAST)
+            if best is None:
+                net.no_step[v] = net.nearby(v)
+            else:
                 again |= net.apply(best)
                 n += 1
         if not again:
