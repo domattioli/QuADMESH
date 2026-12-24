@@ -143,7 +143,7 @@ QuADMESH calls CHILmesh where CHILmesh offers an equivalent public API. The tabl
 | 12 | `tri2quad` core | `MutableMesh.merge_elements` | Unique. Wiring `merge_elements` is reserved for `tri2quad(aggressive=)`. |
 | 13 | Post-process topology operations | `MutableMesh.collapse_edge`, `remove_vertex` | Unique. Upstream has no quad-aware equivalent. |
 | 14 | `_merge_tri_pairs_to_quads` (`repair.py`) | `chilmesh.quads_from_tri_pairs` | Partial, `downstream-api`. The local function chooses the pairs greedily and rejects bowtie quads. The upstream function merges pairs that the caller already chose. Needed: a pairing and validity entry point. |
-| 15 | `quadmesh.validation` | none (tracked as issue #142) | Partial, `downstream-api`. Needed: `chilmesh.validate`. |
+| 15 | `quadmesh.validation` | none (tracked as issue #142) | Partial, `downstream-api`. Needed: `chilmesh.validate`. Categories, tolerance and cost are in `src/quadmesh/validation/README.md`. |
 | 16 | `scripts/render_quadmesh.py` | `chilmesh.chilplotting` | Partial, `downstream-api`. Mesh drawing can delegate. The diagnostic overlays stay. It is a script outside the package API. |
 | 17 | `tests/_mesh_provision.py`, `scripts/fetch_fixtures.py` | none | Partial, `downstream-api`. The token-based fetch and the SHA-1 check stay. A shared fetch API would remove the local copy. |
 | 18 | QuADMESH | `quadmesh.quad_prep`, `quadmesh.quad_layers` | Moved from ADMESH on 2026-11-11. Both modules now live in QuADMESH. QuADMESH still does not depend on ADMESH. |
