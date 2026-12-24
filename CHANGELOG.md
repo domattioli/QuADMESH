@@ -12,6 +12,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - Water depth no longer decides which boundary quads are cleaned up. The corner angle was measured in three dimensions, so on a mesh with depth many flat boundary quads stayed.
 - `tri2quad`, `post_process_routine` and `run_pipeline` return every node with the depth of the input bed. Before, inserted nodes had depth 0 and smoothed nodes kept the depth of their old position; only the command line corrected this. At a wall without thickness, where each side has its own depth, a node takes the depth of its own side.
 - `protected_points` now keeps interior vertices too, through every step of post-processing. Before, only the boundary cleanup knew the points. A point that matches no vertex, or points given without `preserve_boundary=True`, now give a warning.
+- `run_pipeline(preserve_boundary=True)` works on a mesh that was read without layers. It ended in a `KeyError`.
 - `tri2quad` no longer leaves interior triangles in meshes with tiny elements far from the coordinate origin, for example edges of 0.1 m in degrees. Areas are now measured from a vertex of the element.
 - `repair_mesh` and `repair_chilmesh` no longer move boundary vertices (a clean 4 x 4 grid lost its corners), and they keep a step only if it adds no violation. A crossed quad that is in the table more than once is mended in one run.
 - The mesh validity checker finds duplicate, inverted, collapsed and folded elements, hanging nodes, missing vertices and invalid coordinates. It no longer reports a very flat element for its own vertex.
@@ -35,6 +36,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - **Default output differs from 0.2.6.** `run_pipeline` and `tri2quad` return other elements and more of them, because every quad is now strictly convex and fewer boundary vertices are removed. Element counts and quality numbers that other projects recorded with the defaults, such as the MADMESHing benchmark, have to be measured again.
 - `tri2quad` raises `ValueError` for a mesh that holds quads. Before, it read three vertices of each quad and returned half of the area without an error. It also refuses triangle rows with a padding that CHILmesh cannot read: a row in a table with four columns has to be `[a, b, c, a]` or `[a, b, c, c]`.
+- `tri2quad` gives a `UserWarning` for a mesh without layers (`compute_layers=False`). It then uses the experimental global matcher, as before, and not the layer sweep, so the same mesh gives another output.
+- `tri2quad` leaves no interior triangle in a mesh that was read without layers. `run_pipeline` raised `InteriorTriangleError` on some of them.
+- `tri2quad` gives a `UserWarning` with the number of interior triangles if its output holds any. It returned them without a word.
 - `validate_mesh_elements` reports a mesh with varying depth as a note (`NON_PLANAR_MESH`), not as a violation. Its new keyword `forbid_interior_triangles` (default `True`) can switch off the two rules about interior triangles.
 - The layer sweep and post-processing keep their bookkeeping at the size of the layer and peel layers once per run (#137). The output is the same.
 - Edge identification builds each layer at the size of the layer, not of the whole mesh. All layers of an 80,000-triangle mesh take 1.6 s instead of 16.4 s (#137). The output is the same.
