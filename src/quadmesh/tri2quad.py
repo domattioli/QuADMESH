@@ -1196,7 +1196,7 @@ def tri2quad_routine(
         UserWarning: ``domain`` has no layers (``compute_layers=False``), so the
             experimental global matcher runs and not the layer sweep.
         UserWarning: the output holds interior triangles. The message gives the
-            number. The layer sweep left none on any test mesh.
+            number. No test mesh gives this warning.
 
     Returns:
         A new CHILmesh of quads (quad-pure by default), or quads plus residual
@@ -1252,9 +1252,9 @@ def tri2quad_routine(
             # No skeleton layers: the global matcher (docs/algorithm.md, section 5).
             warnings.warn(
                 "the mesh has no layers, so tri2quad uses the experimental global "
-                "matcher and not the QuADMESH+ layer sweep. The output differs and "
-                "can hold interior triangles. For the layer sweep read or build the "
-                "mesh with compute_layers=True, the default of CHILmesh",
+                "matcher and not the QuADMESH+ layer sweep; the output differs. For "
+                "the layer sweep read or build the mesh with compute_layers=True, "
+                "the default of CHILmesh",
                 UserWarning,
                 stacklevel=2,
             )
