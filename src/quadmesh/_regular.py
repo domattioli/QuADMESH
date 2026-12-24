@@ -29,7 +29,7 @@ from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
 from .cleanup_boundary_quads import vertices_at
-from .convexify import _clockwise, _splits, _stars
+from .convexify import _INSET, _PAIRS, _clockwise, _splits, _stars
 
 # Longest strip that is tried, in quads, and how many strips per start vertex.
 MAX_STRIP = 14
@@ -53,6 +53,8 @@ WALK_LOSS = 4.0
 
 # Weights of the cost, in units of one vertex with a valence of 3 or 5.
 LOW, SHORT, LONG, MIDDLE = 20.0, 5.0, 3.0, 3.0
+# ``LOW`` at the end, when the flat quads that are left must go.
+LAST_LOW = 100.0
 
 Row = Tuple[int, ...]
 Place = Tuple[float, float]
@@ -84,6 +86,7 @@ class QuadNet:
         self.no_strip: Dict[int, Set[int]] = {}  # quads that were searched from a vertex
         self.table = np.zeros(0)  # valence costs for 0 to 15 quads, one block for each kind of vertex
         self.block: Dict[Tuple[int, bool], int] = {}
+        self.low = LOW
         # Known until something changes nearby:
         self.price: Dict[int, float] = {}  # cost of a quad where it is now
         self.joined: Dict[int, List[int]] = {}  # vertices at the edges of a vertex
@@ -226,7 +229,7 @@ class QuadNet:
         if worst < 0.8:
             cost = 0.8 - worst
             if worst < 0.3:
-                cost += LOW * (0.3 - worst)
+                cost += self.low * (0.3 - worst)
                 if worst <= 1e-6:
                     cost += 3.0
         si, sj, sk, sm = size[i], size[j], size[k], size[m]
@@ -319,7 +322,7 @@ class QuadNet:
         xy.extend(new)
         for v, place in (hint or {}).items():
             xy[v] = place
-        for v, nb in joined[len(old):]:
+        for _, nb in joined[len(old):]:
             nb = [w for w in nb if w < n0]
             size.append(sum(size[w] for w in nb) / len(nb))
         self._average(joined, xy, RELAX_SWEEPS)
@@ -712,6 +715,43 @@ def _walks(net: QuadNet) -> int:
     return n
 
 
+def _with_new(net: QuadNet, rows, loop: Row, cells, n_new: int, least: float) -> Optional[_Change]:
+    """The change that cuts the patch ``rows`` with the outline ``loop`` into ``cells``;
+    ids from ``len(loop)`` are new vertices, placed between their neighbours."""
+    n = len(loop)
+    new = []
+    for k in range(n, n + n_new):
+        ends = {loop[w] for c in cells if k in c for w in (c[c.index(k) - 1], c[c.index(k) - 3]) if w < n}
+        ends = [net.xy[w] for w in sorted(ends)] or [net.xy[w] for w in loop]
+        new.append((sum(p[0] for p in ends) / len(ends), sum(p[1] for p in ends) / len(ends)))
+    ids = (*loop, *range(len(net.xy), len(net.xy) + n_new))
+    return net.attempt(rows, [tuple(ids[k] for k in c) for c in cells], tuple(new), least)
+
+
+def _open_flats(net: QuadNet) -> int:
+    """Give each vertex of the outline that has one flat quad a second one, also when
+    that takes new vertices: two in a patch of two quads, or four in the quad."""
+    net.low = LAST_LOW
+    net.price.clear()
+    n = 0
+    for v in sorted(net.ahead):
+        if not net.at.get(v) or len(net.at[v]) != 1 or net.ideal[v] < 2:
+            continue
+        (r,) = net.at[v]
+        best = _best_step(net, v, LEAST)
+        for group in _patches(net, v, 2):
+            for rows, loop, _ in group:
+                for cells in _PAIRS:
+                    best = _with_new(net, rows, loop, cells, 2, LEAST if best is None else best.gain) or best
+        k = net.rows[r].index(v)
+        loop = net.rows[r][k:] + net.rows[r][:k]
+        best = _with_new(net, (r,), loop, _INSET, 4, LEAST if best is None else best.gain) or best
+        if best is not None:
+            net.apply(best)
+            n += 1
+    return n
+
+
 def _wanted_size(domain: CHILmesh, at: np.ndarray) -> np.ndarray:
     """Edge length that the triangles of ``domain`` have at the points ``at``: mean
     over the three nearest vertices, weighted by one over the distance, of the mean
@@ -762,6 +802,9 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, rounds: int = 2) -> CHILmesh:
         net.relax()
         _local_steps(net)
         _walks(net)
+    net.relax()
+    _open_flats(net)
+    _local_steps(net)
     net.relax()
     used = sorted(v for v, rs in net.at.items() if rs)
     row = {v: k for k, v in enumerate(used)}
