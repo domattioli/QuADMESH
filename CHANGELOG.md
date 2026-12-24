@@ -52,7 +52,7 @@ Version 0.2.6 can return a mesh with wrong depths or without one of its islands,
 - `validate_mesh_elements` reports a mesh with varying depth as a note (`NON_PLANAR_MESH`), not as a violation. Its new keyword `forbid_interior_triangles` (default `True`) can switch off the two rules about interior triangles.
 - The layer sweep and post-processing keep their bookkeeping at the size of the layer and peel layers once per run (#137). The output is the same.
 - Edge identification builds each layer at the size of the layer, not of the whole mesh. All layers of an 80,000-triangle mesh take 1.6 s instead of 16.4 s (#137). The output is the same.
-- `chilmesh` is limited to versions below 2. CHILmesh 2.0.0 refuses some edge flips that 1.x allows, and QuADMESH is not released for it yet.
+- `chilmesh` must be 1.6.0 or newer and below 3.
 - Minimum Python is now 3.11. Python 3.10 reached end of life in October 2026.
 
 ## [0.2.6] - 2026-10-23
