@@ -91,6 +91,7 @@ def _quad_ok(p: np.ndarray) -> bool:
         return False
     if _segments_cross(p[1], p[2], p[3], p[0]):
         return False
+    p = p - p[0]  # absolute coordinates lose the digits of a tiny quad
     area2 = float(
         np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
     )
@@ -271,7 +272,7 @@ def _match_tris_to_quads(
         o1 = next(int(v) for v in tris[i] if int(v) not in shared)
         o2 = next(int(v) for v in tris[j] if int(v) not in shared)
         quad = [o1, a, o2, b]
-        p = P[quad]
+        p = P[quad] - P[o1]  # relative, else a tiny quad loses its digits
         area2 = np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         if area2 < 0:
             quad = [o1, b, o2, a]
@@ -429,7 +430,7 @@ def _edge_swap_tri_pairs(
     ]
 
     def ccw(qd: List[int]) -> List[int]:
-        p = P[qd]
+        p = P[qd] - P[qd[0]]  # relative, else a tiny quad loses its digits
         area2 = float(
             np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         )
@@ -560,7 +561,7 @@ def _point_insert_tri_pairs(
     ]
 
     def ccw(qd: List[int], P: np.ndarray) -> List[int]:
-        p = P[qd]
+        p = P[qd] - P[qd[0]]  # relative, else a tiny quad loses its digits
         area2 = float(
             np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         )

@@ -201,6 +201,7 @@ def truss_smoother(
             (n_quads,) array of signed areas
         """
         v = p[quad_indices]  # (n_quads, 4, 2)
+        v = v - v[:, :1]  # absolute coordinates lose the digits of a tiny quad
         # Shoelace formula: sum of cross products of consecutive edges
         a = v[:, 0, 0] * v[:, 1, 1] - v[:, 1, 0] * v[:, 0, 1]
         a += v[:, 1, 0] * v[:, 2, 1] - v[:, 2, 0] * v[:, 1, 1]
