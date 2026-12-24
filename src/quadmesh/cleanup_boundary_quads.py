@@ -272,7 +272,8 @@ def _outline_change(
             continue
         end = next(v for v in around[side] if v != corner)
         chain = (keep, side, end) if keep == corner else (keep, corner, side, end)
-        x, y = np.asarray(pts)[list(chain), :2].T
+        xy = np.asarray(pts)[list(chain), :2]
+        x, y = (xy - xy[0]).T  # absolute coordinates lose the digits of a tiny area
         total += abs(0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)))
     return total
 

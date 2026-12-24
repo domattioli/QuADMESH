@@ -359,11 +359,13 @@ def _corner_sines(poly: np.ndarray) -> np.ndarray:
 
 
 def _signed_area(poly: np.ndarray) -> float:
-    x, y = poly[:, 0], poly[:, 1]
-    # Joining two slices is np.roll(v, -1) without its argument handling, which
-    # took a quarter of the sweep.
-    x_next, y_next = (np.concatenate((v[1:], v[:1])) for v in (x, y))
-    return 0.5 * float(x @ y_next - x_next @ y)
+    """Signed area of an (N, 2) polygon (CCW positive).
+
+    Measured from the first vertex. Products of absolute coordinates lose all
+    digits of a tiny element far from the origin (edges of 1e-6 degree)."""
+    x, y = (poly - poly[0]).T
+    # The closing edge ends at the first vertex, now the origin: its term is 0.
+    return 0.5 * float(x[:-1] @ y[1:] - x[1:] @ y[:-1])
 
 
 def resplit_straight_boundary_quads(quads: np.ndarray, points: np.ndarray,

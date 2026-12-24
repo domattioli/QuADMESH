@@ -22,7 +22,7 @@ def count_concave_quads(points, conn) -> int:
         if len(v) != 4 or len(set(v)) != 4:
             continue
         p = pts[v]
-        x, y = p[:, 0], p[:, 1]
+        x, y = (p - p[0]).T  # absolute coordinates lose the digits of a tiny quad
         area2 = float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
         if area2 < 0:
             p = p[::-1]

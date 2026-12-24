@@ -107,6 +107,7 @@ def _self_contact(loop, chunk=256):
 
 def _polygon_area(P):
     """Signed area of a closed polygon (positive for counter-clockwise)."""
+    P = P - P[:1]  # absolute coordinates lose the digits of a tiny polygon
     return 0.5 * float(_cross2(P, np.roll(P, -1, 0)).sum())
 
 
