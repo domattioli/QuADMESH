@@ -184,25 +184,22 @@ def identify_edges_in_layer(domain: CHILmesh, layer_idx: int) -> LayerEdgeSelect
                 up_edge = down_edge
                 continue
 
-            # Sort CCW so up_edge is first; if down_edge ends up at index 1 (only
-            # one interior edge), no removal possible — skip.
+            # Sort CCW so up_edge is first.
             if up_edge not in ccw or down_edge not in ccw:
                 up_edge = down_edge
                 continue
             iu = int(np.where(ccw == up_edge)[0][0])
             ordered = np.concatenate([ccw[iu:], ccw[:iu]])
             idown = int(np.where(ordered == down_edge)[0][0])
-            if idown <= 1:
+            if idown < 1:  # up and down are one edge
                 up_edge = down_edge
                 continue
-            # Not MATLAB parity (port_check item 16, docs/MAPPING.md): MATLAB
-            # reverses entries 2:end when the down edge is 2nd in the 1-based fan
-            # (identifyEdgesFun_v2.m:L88), i.e. idown == 1 here, which the check
-            # above skips instead. This branch flips at idown == 2 (MATLAB
-            # position 3). The fix is decided and follows as its own change.
-            if idown == 2:
+            # The layer lies on one side of the path. With the path counter-clockwise
+            # the down edge is next to the up edge here, and the interior edges come
+            # after it (identifyEdgesFun_v2.m:L86-L88, port_check item 16).
+            if idown == 1:
                 ordered = np.concatenate([ordered[:1], ordered[1:][::-1]])
-                idown = int(np.where(ordered == down_edge)[0][0])
+                idown = ordered.size - 1
             # Interior edges between up and down (exclusive). Take ALL of them
             # (identifyEdgesFun_v2.m:108-121, `for iEdge=2:totalNumEdges-1`); the
             # elem/edge flagging below prevents double-merge, so no every-other skip.
