@@ -63,6 +63,16 @@ def _outline(net):
     return out
 
 
+def test_smoothing_folds_no_quad():
+    """In a sharp bend the mean of the neighbours lies beyond the inner bank."""
+    r, th = np.meshgrid([1.0, 1.5, 2.0, 2.5], np.linspace(0, 1.7 * np.pi, 7), indexing="ij")
+    points = np.c_[(r * np.cos(th)).ravel(), (r * np.sin(th)).ravel()]
+    quads = [(k, k + 7, k + 8, k + 1) for j in range(3) for k in range(7 * j, 7 * j + 6)]
+    net = _net(quads, points, range(28))
+    net.relax(200)
+    assert defects(np.array(net.xy), np.array(quads)) == {}
+
+
 def test_strip_between_two_middle_vertices_is_closed():
     quads, points, whole = _grid(4, 4, extra=1.5)
     net = _net(quads, points, whole)
