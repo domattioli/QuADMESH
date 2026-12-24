@@ -8,6 +8,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from quadmesh.post_process import post_process_routine, truss_smoother
+from quadmesh.repair import repair_mesh
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _validity as val  # noqa: E402
@@ -50,3 +51,13 @@ def test_post_process_keeps_a_protected_interior_vertex():
     out = post_process_routine(
         CHILmesh(rows, xy), preserve_boundary=True, protected_points=xy[[4], :2])
     assert np.hypot(*(out.points[:, :2] - [1.3, 1.2]).T).min() < 1e-12
+
+
+def test_repair_keeps_the_dart_that_fits_its_neighbours():
+    """Four points in a dart position have three simple orders. When a wrong one
+    stands before the right one, repair must not keep the wrong one: that loses
+    vertex 2, a corner of the domain, and three quarters of the area."""
+    pts = np.array([[0, 0, 0], [4, 0, 0], [2, 4, 0], [2, 1, 0]], dtype=float)
+    conn = np.array([[0, 1, 2, 3], [0, 1, 3, 2], [1, 2, 3, 1]])
+    out, _ = repair_mesh(conn, pts)
+    assert set(range(4)) <= set(out.ravel().tolist())
