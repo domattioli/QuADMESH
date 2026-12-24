@@ -37,6 +37,16 @@ TOL = 1e-6
 # after that change:
 #   Block_O.14:         2825 / 0.79340 / 0.26270 -> 3095 / 0.79453 / 0.21352
 #   structuredMesh1.14:  336 / 0.67654 / 0.25494 ->  337 / 0.82167 / 0.31226
+# #147, #144: only ``n_elems`` is pinned again, 3095 -> 3173 and 337 -> 351. The
+# old output had dropped 39 of 408 and 9 of 86 boundary vertices of the input;
+# the new one drops 4 and 0. ``mean`` and ``min`` still hold the old values, so
+# this test fails on them on purpose. They are not better on every mesh, so they
+# need a decision first:
+#   Block_O.14:         mean 0.79453 -> 0.78550, min 0.21352 -> 0.15490
+#   structuredMesh1.14: mean 0.82167 -> 0.81085, min 0.31226 -> 0.33195
+# With preserve_boundary=True, where old and new both keep every boundary vertex:
+#   Block_O.14:         mean 0.78750 -> 0.78513, min 0 -> 0.15490
+#   structuredMesh1.14: mean 0.81144 -> 0.81085, min 0 -> 0.33195
 
 
 def _snapshot(path: Path) -> dict:
