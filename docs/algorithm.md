@@ -123,7 +123,7 @@ Point insertion runs only on the `"layered"` path and only on triangles that are
 | Lone boundary triangles | add a boundary point (IE) or collapse an edge (OE) | interior point insertion, on by default | `tri2quad.py:529`, `:1118` | differs |
 | Boundary-quad cleanup (`cleanup_boundary_quads`) | collapses a quad whose boundary corner angle exceeds 134 degrees; may delete boundary vertices | same by default; `preserve_boundary=True` skips any collapse or shift that would delete or move an original boundary vertex, and evens out the sweep first (section 4.1) | `cleanup_boundary_quads.py` | same by default |
 
-Post-processing can drop original boundary vertices by default. The boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes `run_pipeline` loses 5 (`Block_O`), 21 (`annulus_200pts`), 28 (`donut_domain`) and 0 (`structuredMesh1`). Set `preserve_boundary=True` (CLI: `--preserve-boundary`) to keep all of them; section 4.1 tells how.
+Post-processing can drop original boundary vertices by default. The boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes `run_pipeline` loses 4 (`Block_O`), 17 (`annulus_200pts`), 28 (`donut_domain`) and 0 (`structuredMesh1`). Set `preserve_boundary=True` (CLI: `--preserve-boundary`) to keep all of them; section 4.1 tells how.
 
 ### 4.1 With every boundary vertex kept, the sweep is evened out first
 
