@@ -137,6 +137,8 @@ The sweep closes a leftover triangle at the boundary with a new vertex at the mi
 3. Move a flat quad along the boundary to a place where step 2 can remove it.
 4. Give each flat boundary corner that still has one quad a second one, with new vertices behind the boundary.
 
+Where two islands touch, or an island touches the coast, the outline passes one vertex twice. The pass gives each side its own copy of that vertex and joins the copies again at the end.
+
 A change counts only when it lowers a cost: the valence of the vertices, the shape of the quads, and the length of the edges relative to the input edges there. No change deletes or moves a vertex of the input boundary, and none turns a quad over. If a place ends with a quad under scaled Jacobian 0.2 after post-processing, and the result without the pass has none there, the quads of the sweep stay at that place and the pass runs again for the rest. A sharp corner of the boundary (under 11.5 degrees) that one quad fills does not count, because it is as sharp in every quad mesh; the other corners of that quad do.
 
 | Mesh | Quads per half input triangle | Regular inner vertices | Edges under half the input size |

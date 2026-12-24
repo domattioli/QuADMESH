@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from chilmesh import CHILmesh, examples
 
+from _validity import defects
 from quadmesh import _regular as reg
 from quadmesh import pipeline, tri2quad
 from quadmesh.cleanup_boundary_quads import LOW_QUALITY, boundary_points, corner_sines
@@ -453,13 +454,90 @@ def test_result_has_layers_and_the_rest_of_a_mesh(name, layered):
     assert np.allclose(out.points[:, 2], 4 + 0.1 * out.points[:, 0], rtol=0, atol=1e-9)
 
 
-def test_mesh_with_triangle_or_touching_outlines_is_returned_as_it_is():
+def test_mesh_that_cannot_be_evened_out_is_returned_with_a_reason():
     square = np.array([(0, 0), (1, 0), (1, 1), (0, 1), (2, 1), (2, 2), (1, 2), (2, 0.5)], dtype=float)
     tris = CHILmesh(np.array([(0, 1, 2), (0, 2, 3)]), square[:4])
     mixed = CHILmesh(np.array([(0, 1, 2, 3), (1, 7, 2, 2)]), square, compute_layers=False, compute_adjacencies=True)
-    assert reg.even_out(mixed, tris) is mixed
-    touching = CHILmesh(np.array([(0, 1, 2, 3), (2, 4, 5, 6)]), square, compute_layers=False, compute_adjacencies=True)
-    assert reg.even_out(touching, tris) is touching
+    with pytest.warns(UserWarning, match="not evened out.* 1 triangle"):
+        assert reg.even_out(mixed, tris) is mixed
+    double = CHILmesh(np.array([(0, 1, 2, 3), (0, 1, 4, 2)]), square, compute_layers=False, compute_adjacencies=True)
+    with pytest.warns(UserWarning, match="not evened out.* overlap"):
+        assert reg.even_out(double, tris) is double
+
+
+# -- islands that touch each other or the coast ------------------------------------------
+
+def _cells_without(nx, ny, cells, halves=(), seed=3):
+    """Triangle mesh of a slightly uneven grid. ``cells`` are cut out, and of the cells in
+    ``halves`` the triangle below the diagonal from the lower left corner."""
+    rng = np.random.default_rng(seed)
+    points = np.array([(x, y, 2 + 0.1 * x) for y in range(ny + 1) for x in range(nx + 1)], dtype=float)
+    points[:, :2] += rng.uniform(-0.12, 0.12, (len(points), 2))
+    tris = []
+    for y in range(ny):
+        for x in range(nx):
+            a = y * (nx + 1) + x
+            b, c, d = a + 1, a + nx + 2, a + nx + 1
+            if (x, y) in halves:
+                tris.append((a, c, d))
+            elif (x, y) not in cells:
+                tris += [(a, b, c), (a, c, d)] if rng.random() < 0.5 else [(a, b, d), (b, c, d)]
+    used, tris = np.unique(tris, return_inverse=True)
+    return CHILmesh(tris.reshape(-1, 3), points[used])
+
+
+# Name: cells to cut out, half cells to cut out, vertices that the outline passes twice.
+TOUCHING = {
+    "two islands": ({(3, 3), (4, 4)}, (), 1),
+    "island and coast": ({(5, 0), (6, 1)}, (), 1),
+    "chain of islands": ({(2, 2), (3, 3), (4, 4), (5, 5)}, (), 3),
+    # The channel between y = 3 and y = 4 is one element wide.
+    "in a channel": ({(x, y) for x in range(3, 8) for y in (2, 4)}, {(5, 3)}, 1),
+    "at the end of a channel": ({(x, y) for x in range(3, 8) for y in (2, 4)} | {(8, 3)}, (), 2),
+}
+
+
+def _passed_twice(mesh):
+    """Places of the vertices that the outline passes more than once."""
+    ends = mesh.edge2vert(mesh.boundary_edges()).ravel()
+    vertex, times = np.unique(ends, return_counts=True)
+    return {tuple(p) for p in mesh.points[vertex[times > 2], :2].tolist()}
+
+
+@pytest.mark.parametrize("name", TOUCHING)
+def test_touching_islands_do_not_switch_the_pass_off(name, monkeypatch):
+    cells, halves, touches = TOUCHING[name]
+    mesh = _cells_without(11, 8, cells, halves)
+    before = _passed_twice(mesh)
+    assert len(before) == touches
+    out = run_pipeline(mesh, preserve_boundary=True)
+    assert defects(out.points[:, :2], out.connectivity_list) == {}
+    assert _passed_twice(out) == before  # still one vertex each
+    outline = {tuple(p) for p in boundary_points(mesh).tolist()}
+    assert outline <= {tuple(p) for p in out.points[:, :2].tolist()}
+    assert _area(out) == pytest.approx(_area(mesh), rel=1e-12)
+    depth = {tuple(p[:2]): p[2] for p in mesh.points.tolist()}
+    kept = [p for p in out.points.tolist() if tuple(p[:2]) in outline]
+    assert [p[2] for p in kept] == pytest.approx([depth[tuple(p[:2])] for p in kept])
+    # Without the pass:
+    monkeypatch.setattr(reg, "even_out", lambda quad, *a, **k: quad)
+    plain = run_pipeline(mesh, preserve_boundary=True)
+    assert _regular_share(out) > _regular_share(plain) + 0.05
+
+
+def _regular_share(mesh):
+    inner = np.setdiff1d(np.arange(mesh.n_verts), mesh.edge2vert(mesh.boundary_edges()))
+    return (np.bincount(mesh.connectivity_list.ravel(), minlength=mesh.n_verts)[inner] == 4).mean()
+
+
+def test_each_fan_at_a_touching_vertex_gets_its_own_copy():
+    # Three fans around vertex 0; the second one has two quads, which share the edge 0-6.
+    quads = np.array([(0, 1, 2, 3), (4, 6, 0, 5), (0, 6, 7, 8), (9, 10, 11, 0)])
+    split, copy_of = reg._split_fans(quads, [0], 12)
+    assert copy_of == [0, 0]
+    ids = [int(np.setdiff1d(row, range(1, 12))[0]) for row in split]
+    assert set(ids) == {0, 12, 13} and ids[1] == ids[2] and len({ids[0], ids[1], ids[3]}) == 3
+    assert np.array_equal(np.where(split >= 12, 0, split), quads)
 
 
 # -- normal path of the pipeline ------------------------------------------------------
