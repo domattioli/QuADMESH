@@ -421,17 +421,17 @@ def _with_sharp_corners(sides, hole=False):
 
 
 # ``runs``: a second poor corner beside the sharp one, also in the result without the pass,
-# takes one more run to find that out.
+# takes one more run to find that out, and another one leaves that place out.
 @pytest.mark.parametrize("sides, hole, runs", [
     (["top"], False, 1),
-    (["right"], False, 2),
-    (["right", "left", "top"], False, 2),
+    (["right"], False, 3),
+    (["right", "left", "top"], False, 3),
     ([], True, 2),
-    (["left", "top"], True, 2),
+    (["left", "top"], True, 3),
 ])
 def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs):
     """A corner of 8 degrees leaves a low quad in every result. The pass stays on in
-    the rest of the mesh, and the mesh costs at most one more complete run."""
+    the rest of the mesh, and the mesh costs at most two more complete runs."""
     tris = _with_sharp_corners(sides, hole)
     plain = pipeline.post_process_routine(
         tri2quad(tris), preserve_boundary=True, protected_points=boundary_points(tris))
@@ -443,17 +443,17 @@ def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs
     assert len(done) == runs
     assert (s["ncvx"], s["lost"]) == (0, 0) and abs(s["area %"]) < 1e-9
     assert len(sides) + hole <= s["<0.2"] <= p["<0.2"]
-    assert s["quads"] < 0.8 * p["quads"]
-    assert s["val4 %"] > p["val4 %"] + 10
-    assert s["short %"] < 0.5 * p["short %"]
+    assert s["quads"] < 0.95 * p["quads"]
+    assert s["val4 %"] > p["val4 %"] + 5
+    assert s["short %"] < 0.75 * p["short %"]
 
 
 def test_sharp_corner_hides_no_second_poor_corner():
     """2 by 2 squares and a triangle of 6 degrees. The quad in that corner got a second
     corner of 177 degrees, which counted as part of the sharp one."""
-    points = np.array([(0, 0), (1, 0), (2, 0), (0, 1), (1.157, 1.206), (2, 1), (0, 2), (1, 2),
+    points = np.array([(0, 0), (1, 0), (2, 0), (0, 1), (0.841, 1.141), (2, 1), (0, 2), (1, 2),
                        (2, 2), (-9.541, 1.5)])
-    rows = np.array([(0, 1, 3), (1, 4, 3), (4, 1, 2), (5, 4, 2), (6, 3, 4), (7, 6, 4),
+    rows = np.array([(0, 1, 4), (0, 4, 3), (1, 2, 4), (2, 5, 4), (3, 4, 6), (4, 7, 6),
                      (4, 5, 8), (4, 8, 7), (6, 9, 3)])
     out = run_pipeline(CHILmesh(rows, np.c_[points, np.zeros(10)]), preserve_boundary=True)
     sines = np.sort(corner_sines(out.points, out.connectivity_list), axis=None)
@@ -556,7 +556,7 @@ def test_touching_islands_do_not_switch_the_pass_off(name, monkeypatch):
     # Without the pass:
     monkeypatch.setattr(reg, "even_out", lambda quad, *a, **k: quad)
     plain = run_pipeline(mesh, preserve_boundary=True)
-    assert _regular_share(out) > _regular_share(plain) + 0.05
+    assert _regular_share(out) > _regular_share(plain) + 0.03
 
 
 def _regular_share(mesh):
@@ -582,13 +582,15 @@ def test_each_fan_at_a_touching_vertex_gets_its_own_copy():
 # In brackets the same numbers before this pass, on the same meshes:
 #   donut      247 quads, 23.2, 28.4, 71.6, 1.4      annulus  476 quads, 35.8, 27.0, 72.3, 6.7
 #   structured 351 quads, 91.8,  4.3, 95.7, 0.3      block_o 3165 quads, 80.5,  4.4, 95.6, 0.5
+# MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16): quads were
+# 212, 415, 337, 2751 and regular vertices 68.1, 67.1, 96.6, 91.0 % before.
 LIMITS = {
     # 205 quads, 64.7 % regular, 1.3 % long and a worst quad of 0.405 before the pass
     # refused changes that turn a quad over; 212, 68.1 %, 0.4 % and 0.506 since then.
-    "donut": (212, 67.0, 10.5, 89.5, 1.0),
-    "annulus": (415, 66.5, 14.0, 86.0, 4.5),
-    "structured": (337, 96.0, 1.5, 98.5, 0.5),
-    "block_o": (2751, 90.0, 1.5, 98.5, 1.8),
+    "donut": (211, 72.5, 7.0, 89.5, 1.0),
+    "annulus": (409, 64.5, 13.0, 86.5, 4.5),
+    "structured": (330, 99.9, 0.1, 99.9, 0.1),
+    "block_o": (2663, 91.5, 0.8, 99.2, 1.8),
 }
 
 

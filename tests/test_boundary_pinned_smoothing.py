@@ -113,10 +113,12 @@ def test_default_keeps_every_boundary_vertex(name):
 # convex, and the worst scaled Jacobian is 0.41 (all re-measured).
 # The re-cut keeps new edges near the wanted size (503eac6): Block_O 5 -> 4,
 # annulus 21 -> 17 (re-measured before/after that change).
+# MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16):
+# Block_O 4 -> 8, donut 28 -> 32 (re-measured before/after that change).
 LOST_LIKE_MATLAB = {
-    "Block_O.14": 4,
+    "Block_O.14": 8,
     "annulus_200pts.fort.14": 17,
-    "donut_domain.fort.14": 28,
+    "donut_domain.fort.14": 32,
     "structuredMesh1.14": 0,
 }
 

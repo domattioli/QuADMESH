@@ -81,6 +81,17 @@ def _tri_grid(nx, ny, seed=0):
     return CHILmesh(tris, pts, grid_name="grid")
 
 
+def _notched_grid(nx, ny):
+    """``_tri_grid`` without every fifth triangle at the lower side: the sweep finds
+    leftover triangles, so its vertex splits and the cleanup have work to do."""
+    grid = _tri_grid(nx, ny)
+    tris = grid.connectivity_list[:, :3]
+    middle = grid.points[tris][:, :, :2].mean(axis=1)
+    low = np.flatnonzero((np.sort(grid.points[tris][:, :, 1], axis=1)[:, :2] == 0).all(axis=1))
+    low = low[np.argsort(middle[low, 0])]
+    return CHILmesh(np.delete(tris, low[2::5], axis=0), grid.points.copy(), grid_name="grid")
+
+
 def _quad_grid(n, **flags):
     x, y = np.meshgrid(np.arange(n + 1.0), np.arange(n + 1.0))
     pts = np.c_[x.ravel(), y.ravel(), np.zeros(x.size)]
@@ -139,7 +150,7 @@ def _assert_fresh_layers(mesh):
 @pytest.mark.parametrize("nx, ny, n_layers", [(60, 4, 2), (24, 12, 6), (24, 24, 12)])
 def test_peels_do_not_grow_with_rebuilds_or_layers(work, nx, ny, n_layers):
     """One peel for the tri2quad result and one for the post-process result."""
-    domain = _tri_grid(nx, ny)
+    domain = _notched_grid(nx, ny)
     assert domain.n_layers == n_layers
 
     work.peels = 0
@@ -253,7 +264,7 @@ def test_vertex_splits_do_not_read_the_whole_ring_each_time(monkeypatch):
         contexts.append(self)
 
     monkeypatch.setattr(_tri_removal.SweepContext, "__init__", spy_init)
-    domain = _tri_grid(60, 10)
+    domain = _notched_grid(60, 10)
     rings = sum(len(ring) for ring in domain.layers["OV"])
     tri2quad_routine(domain)
     assert sum(reads) <= 3 * rings

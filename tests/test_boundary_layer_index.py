@@ -71,7 +71,9 @@ def test_boundary_flag_matches_boundary_layer(name, monkeypatch):
 
     tri2quad(CHILmesh.read_from_fort14(path))
 
-    assert flagged_route, "no leftover routed with on_mesh_boundary=True"
+    # The boundary layer of the other two meshes has no leftover triangle.
+    if name in ("Block_O.14", "annulus_200pts.fort.14"):
+        assert flagged_route, "no leftover routed with on_mesh_boundary=True"
     assert flagged_route <= {0}, f"boundary routing applied to layers {flagged_route}"
     # Sweep runs innermost first, so the boundary layer (0) is the last call.
     assert match_flags, "match_layer_heuristic never called"

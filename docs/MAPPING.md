@@ -149,7 +149,7 @@ edgeInsertion.m:L225-L234).
 | 13 | identifyEdgesFun_v2.m:L50-L55 | Fallback takes the first boundary edge touching `u` only, and is applied at every vertex. | documented, not fixed |
 | 16 | identifyEdgesFun_v2.m:L86-L88 | Same as MATLAB since 2026-12-24: the edges at a path vertex are turned around when the down edge is second (`idown == 1`). Before, the port skipped that case and turned them at the third place, so on an outer ring that is walked counter-clockwise layer 0 offered no merges. | fixed |
 | 17 | identifyEdgesFun_v2.m:L49, L65-L67 | No first iteration with up = down = closing edge. | documented, not fixed |
-| 18 | identifyEdgesFun_v2.m:L91 | Candidates are `ordered[1:idown]`, not positions 2..totalNumEdges-1 (differs at pinch vertices and in the flip case). | documented, not fixed |
+| 18 | identifyEdgesFun_v2.m:L91 | Candidates are `ordered[1:idown]`, not positions 2..totalNumEdges-1 (differs at pinch vertices where the edges are not turned around). | documented, not fixed |
 | 23 | PathsOnOV.m:L105-L118 | Path 1 seeds at the junction of maximum remaining degree, else the first OV vertex. | deliberate |
 | 24 | PathsOnOV.m:L157, L178 | No preference for non-junction neighbours. | documented, not fixed |
 | 29 | PathsOnOV.m:L323-L353 | No rewind: at a dead end the walk stops and a new path is seeded. | documented, not fixed |

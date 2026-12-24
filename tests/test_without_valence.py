@@ -67,9 +67,11 @@ def as_chilmesh(source: val.Mesh) -> CHILmesh:
 
 #: Arguments of ``coast`` -> elements in; elements out and mean quality of
 #: ``post_process(tri2quad(mesh), n_smooth_iter=3)``, as in ``test_parity.py``.
+#: MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16):
+#: fine 1787 / 0.7742 -> 1434 / 0.7985, coarse 1165 / 0.7655 -> 961 / 0.7788.
 OUTPUT = {
-    "fine": ((0.13, 0.18, 3), 2705, 1787, 0.7742),
-    "coarse": ((0.16, 0.10, 5), 1802, 1165, 0.7655),
+    "fine": ((0.13, 0.18, 3), 2705, 1434, 0.7985),
+    "coarse": ((0.16, 0.10, 5), 1802, 961, 0.7788),
 }
 COUNT_TOL = 0.02
 QUALITY_TOL = 0.01
@@ -119,13 +121,9 @@ def test_output_size_and_quality_stay_where_they_are(coastal):
 
 # ── what the merge selection, the cleanup and the smoother promise ───────────
 
-@pytest.mark.parametrize("name", ["annulus", "donut"])
+@pytest.mark.parametrize("name", ["annulus", "donut", "block_o", "structured"])
 def test_outer_layer_offers_disjoint_merges(name):
-    """``test_identify_edges.py`` asks for a merge in any layer, not in layer 0.
-
-    Not every mesh qualifies: a ring that is walked counter-clockwise offers no
-    merge at all (docs/MAPPING.md, item 16), as on both coast meshes.
-    """
+    """``test_identify_edges.py`` asks for a merge in any layer, not in layer 0."""
     sel = identify_edges_in_layer(getattr(examples, name)(), 0)
     pairs = sel.sub_mesh.adjacencies["Edge2Elem"][sel.removed_edge_ids].ravel()
     assert len(pairs) > 0 and (pairs >= 0).all()
