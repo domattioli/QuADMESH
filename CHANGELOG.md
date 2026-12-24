@@ -15,6 +15,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - `run_pipeline(preserve_boundary=True)` works on a mesh that was read without layers. It ended in a `KeyError`.
 - `tri2quad` no longer leaves interior triangles in meshes with tiny elements far from the coordinate origin, for example edges of 0.1 m in degrees. Areas are now measured from a vertex of the element.
 - `repair_mesh` and `repair_chilmesh` no longer move boundary vertices (a clean 4 x 4 grid lost its corners), and they keep a step only if it adds no violation. A crossed quad that is in the table more than once is mended in one run.
+- `repair_mesh` no longer loses area when the table holds a concave quad and a wrong order of the same four vertices. It keeps the order that fits the neighboring elements, or every order when they do not decide.
 - The mesh validity checker finds duplicate, inverted, collapsed and folded elements, hanging nodes, missing vertices and invalid coordinates. It no longer reports a very flat element for its own vertex.
 - `quadmesh-bench` notes appear only when the results show what they say, the stored command can be run again, and an unreadable mesh or a bad option ends with a clear message.
 - Post-processing no longer reads a triangle of a mixed mesh as a quad. CHILmesh pads a triangle row as `[a, b, c, c]` or `[a, b, c, a]`; the second form was missed, so doublet collapse could raise `StopIteration` and quad-vertex merge could damage the triangle (#138).

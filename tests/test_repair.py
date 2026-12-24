@@ -231,6 +231,51 @@ def test_crossing_quad_that_is_in_the_table_more_than_once(n, element, copies):
     assert not _categories(points, conn)
 
 
+# A square cut into a dart, its notch and a neighbor. Vertex 4 is inside the
+# triangle 0-1-2, so those four vertices have three simple rings.
+DART_POINTS = [(0, 0), (4, 0), (4, 4), (0, 4), (3, 1.5)]
+DART, NOTCH, REST = [0, 1, 4, 2], [1, 2, 4, 1], [0, 2, 3, 0]
+WRONG = [[0, 1, 2, 4], [0, 4, 1, 2]]
+
+
+def _rings(rows) -> list:
+    return sorted(sorted(tuple(sorted(e)) for e in ref.ring(el)) for el in ref.elements(rows))
+
+
+@pytest.mark.parametrize("wrong", [WRONG[:1], WRONG[1:], WRONG])
+@pytest.mark.parametrize("place", [0, 1, 2, 3])
+@pytest.mark.parametrize("turn", [1, -1])
+def test_ring_that_fits_its_neighbors_stays(wrong, place, turn):
+    """Rows on the same four vertices are not the same element when they go
+    round them in another order. The first one used to stay, right or wrong."""
+    valid = [DART, NOTCH, REST]
+    rows = valid[:place] + [w[::turn] for w in wrong] + valid[place:]
+    points = _with_depth(np.array(DART_POINTS, dtype=float))
+    conn, _ = repair_mesh(np.array(rows), points)
+    assert _rings(conn) == _rings(valid)
+    assert abs(_area(points, conn) - 16.0) < 1e-12
+
+
+@pytest.mark.parametrize("neighbors", [[], [REST]])
+def test_rings_stay_when_no_neighbor_decides(neighbors):
+    """Nothing says which corner is outside the domain, so none is lost, and
+    the validator still names the pair."""
+    rows = np.array([WRONG[0], DART, *neighbors])
+    points = _with_depth(np.array(DART_POINTS, dtype=float))
+    conn, _ = repair_mesh(rows, points)
+    assert np.array_equal(conn, rows)
+    assert _categories(points, conn)["DUPLICATE_ELEMENT"] == 1
+
+
+def test_no_remesh_around_an_undecided_ring():
+    """The notch is filled in part only. A remesh of the overlap would use the
+    outline of the wrong ring and lose vertex 2."""
+    points = np.array([*DART_POINTS, (3.5, 2.0)], dtype=float)
+    rows = np.array([WRONG[0], DART, [1, 5, 4, 1], REST])
+    conn, _ = repair_mesh(rows, _with_depth(points))
+    assert np.array_equal(conn, rows)
+
+
 @pytest.mark.parametrize("columns", ["quads", "abc", "abca", "abcc"])
 def test_fold_is_remeshed_inside_its_own_outline(columns):
     """An inner vertex jumped out of its star. A repair of the elements around

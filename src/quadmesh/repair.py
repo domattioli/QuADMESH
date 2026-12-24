@@ -29,7 +29,10 @@ change is checked with ``quadmesh.validation`` against the elements around it
 and kept only if it leaves fewer violations and more of no category. A
 repaired mesh may therefore still hold defects; the validator reports them.
 Second copies of an element are dropped before all else. That can bring a
-hanging node to light that the copy hid from the validator.
+hanging node to light that the copy hid from the validator. Two different
+simple rings on the same four vertices are not copies: the one that fits the
+other elements stays, or all stay when none does, and then the validator
+reports DUPLICATE_ELEMENT.
 
 Verified on WNAT_Hagen (~49k elements): 0 interior tris,
 0 SELF_INTERSECTING_QUAD, 0 INTERIOR_OVERLAP, 0 EDGE_CROSSING after
@@ -430,15 +433,125 @@ def _remesh_cluster(
     return new
 
 
-def _drop_duplicate_elements(conn: np.ndarray) -> np.ndarray:
-    """Keep the first of all rows that name the same set of vertices."""
-    seen: set[frozenset[int]] = set()
-    keep = np.ones(conn.shape[0], dtype=bool)
+def _rows_by_vertex_set(conn: np.ndarray) -> dict[frozenset[int], list[int]]:
+    """Vertex set of an element → its rows, in table order."""
+    rows: dict[frozenset[int], list[int]] = {}
     for ei in range(conn.shape[0]):
-        key = frozenset(element_vertex_ids(conn[ei]))
-        keep[ei] = key not in seen
-        seen.add(key)
+        rows.setdefault(frozenset(element_vertex_ids(conn[ei])), []).append(ei)
+    return rows
+
+
+def _drop_duplicate_elements(conn: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """Drop rows that repeat an element, and wrong orders of its vertices.
+
+    Of the rows on one set of vertices:
+
+    - Rows that go round the same ring, from any start and in either
+      direction, are one element. The first one stays.
+    - A crossing row goes when another row on its vertices does not cross. Of
+      crossing rows alone the first one stays.
+    - Four points with one inside the triangle of the others have three simple
+      rings, each with another area. The one that the other elements leave room
+      for stays (``_fitting_ring``). If they do not decide, all stay, because a
+      wrong choice takes area or a corner out of the domain.
+    """
+    keep = np.ones(conn.shape[0], dtype=bool)
+    undecided: list[list[int]] = []
+    for rows in _rows_by_vertex_set(conn).values():
+        if len(rows) == 1:
+            continue
+        rings: dict[frozenset, int] = {}
+        for ei in rows:
+            rings.setdefault(frozenset(_ring_edges(element_vertex_ids(conn[ei]))), ei)
+        stay = list(rings.values())
+        if len(stay) > 1:
+            simple = [ei for ei in stay
+                      if not _is_bowtie(pts[list(element_vertex_ids(conn[ei])), :2])]
+            stay = simple or stay[:1]
+        keep[rows] = False
+        keep[stay] = True
+        if len(stay) > 1:
+            undecided.append(stay)
+
+    for rows in undecided:
+        others = keep.copy()
+        others[rows] = False
+        fit = _fitting_ring([element_vertex_ids(conn[ei]) for ei in rows], conn[others], pts)
+        if fit is not None:
+            keep[rows] = False
+            keep[rows[fit]] = True
     return conn if keep.all() else conn[keep]
+
+
+def _fitting_ring(
+    rings: list[tuple[int, ...]], others: np.ndarray, pts: np.ndarray
+) -> int | None:
+    """The ring among simple rings on the same four points that fits the mesh.
+
+    One point lies inside the triangle of the other three. Each ring covers that
+    triangle except for a notch: the triangle between the inner point and one
+    outer edge. A ring fits when the other elements fill its notch exactly and
+    reach into no other part, so nothing overlaps and dropping the other rings
+    uncovers nothing.
+
+    Args:
+        rings: Vertex IDs per ring.
+        others: (m, 3 or 4) rows of the rest of the mesh.
+        pts: (n_verts, 2+) points.
+
+    Returns:
+        Index into ``rings``, or None when no ring fits.
+    """
+    def _area(ids) -> float:
+        return abs(signed_area_polygon(pts[list(ids), :2]))
+
+    four = rings[0]
+    inner = max(four, key=lambda v: _area([u for u in four if u != v]))
+    outer = [v for v in four if v != inner]
+    tol = 1e-9 * _area(outer)
+    if tol == 0.0:
+        return None
+
+    box, corners = pts[outer, :2], pts[others][:, :, :2]
+    near = ((corners.min(axis=1) <= box.max(axis=0))
+            & (corners.max(axis=1) >= box.min(axis=0))).all(axis=1)
+    polys = [pts[list(e), :2] for e in map(element_vertex_ids, others[near]) if len(e) > 2]
+    if any(len(p) == 4 and _is_bowtie(p) for p in polys):
+        return None  # what a crossing element covers is not known yet
+
+    filled, empty = {}, {}
+    for a, b in _ring_edges(outer):
+        notch = pts[[a, b, inner], :2]
+        covered = sum(_common_area(notch, p) for p in polys)
+        filled[a, b] = abs(covered - _area([a, b, inner])) <= tol
+        empty[a, b] = covered <= tol
+    fits = []
+    for i, ring in enumerate(rings):
+        at = ring.index(inner)
+        a, b = sorted((ring[at - 1], ring[(at + 1) % 4]))
+        if filled[a, b] and all(empty[e] for e in empty if e != (a, b)):
+            fits.append(i)
+    return fits[0] if len(fits) == 1 else None
+
+
+def _common_area(triangle: np.ndarray, poly: np.ndarray) -> float:
+    """Area that a triangle shares with a simple polygon, by clipping."""
+    if signed_area_polygon(triangle) < 0:
+        triangle = triangle[::-1]
+    for k in range(3):
+        a, b = triangle[k - 1], triangle[k]
+        side = (b[0] - a[0]) * (poly[:, 1] - a[1]) - (b[1] - a[1]) * (poly[:, 0] - a[0])
+        kept = []
+        for m in range(len(poly)):
+            p, q, dp, dq = poly[m - 1], poly[m], side[m - 1], side[m]
+            if (dp < 0 < dq) or (dq < 0 < dp):
+                kept.append(p + dp / (dp - dq) * (q - p))
+            if dq >= 0:
+                kept.append(q)
+        if len(kept) < 3:
+            return 0.0
+        poly = np.array(kept)
+    return abs(signed_area_polygon(poly))
 
 
 def _violation_clusters(conn: np.ndarray, pts: np.ndarray) -> list[list[int]]:
@@ -490,17 +603,22 @@ def _dissolve_violation_clusters(
     SELF_INTERSECTING_QUAD, INTERIOR_OVERLAP or EDGE_CROSSING violations.
     Each cluster's exterior boundary ring is re-triangulated and merged back
     to quads. A cluster whose remesh would not be an improvement stays as it
-    is (see ``_remesh_cluster`` and ``_improves``).
+    is (see ``_remesh_cluster`` and ``_improves``). So does one that holds an
+    element whose vertices have more than one row left: which of them is right
+    is not known, and a remesh around the wrong one loses a corner.
     """
     clusters = _violation_clusters(conn, pts)
     if not clusters:
         return conn, pts
 
     domain_edges = {k for k, v in _build_full_edge_map(conn).items() if len(v) == 1}
+    twins = {ei for rows in _rows_by_vertex_set(conn).values() if len(rows) > 1 for ei in rows}
     keep = np.ones(conn.shape[0], dtype=bool)
     new_rows: list[tuple[int, ...]] = []
     wide = conn if conn.shape[1] == 4 else np.column_stack([conn, conn[:, 0]])
     for cluster in clusters:
+        if not twins.isdisjoint(cluster):
+            continue
         rings = [element_vertex_ids(conn[ei]) for ei in cluster]
         new = _remesh_cluster(rings, pts, domain_edges)
         if not new:
@@ -541,7 +659,7 @@ def repair_mesh(
     pts = pts.copy()
     conn, pts = _snap_boundary_midpoints(conn, pts, mid_threshold=mid_threshold)
     # First, because the twin of a crossing quad would lie under its new order.
-    conn = _drop_duplicate_elements(conn)
+    conn = _drop_duplicate_elements(conn, pts)
     conn, _ = _fix_bowties(conn, pts)
     conn, pts = _dissolve_violation_clusters(conn, pts)
     return conn, pts
