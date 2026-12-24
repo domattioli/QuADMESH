@@ -193,6 +193,19 @@ def test_reported_kinds_of_mesh_come_out_convex(make, defect, seed):
     assert val.defects(out.points, out.connectivity_list, source) == {}
 
 
+def _shortest_side(mesh) -> float:
+    polys = np.asarray(mesh.points)[:, :2][np.asarray(mesh.connectivity_list)]
+    return float(np.hypot(*np.moveaxis(np.roll(polys, -1, axis=1) - polys, 2, 0)).min())
+
+
+@pytest.mark.parametrize("name", MESHES)
+def test_recut_makes_no_tiny_edge(name):
+    """A grade that sees only corner sines put new vertices next to old ones:
+    the shortest edge fell to 1.8 % of the shortest one of the sweep."""
+    _, sweep, out = _outputs(name)
+    assert _shortest_side(out) >= 0.9 * _shortest_side(sweep)
+
+
 def test_switched_off_skips_the_recut(monkeypatch):
     """The C++ port is compared with the plain sweep, so nothing may touch it."""
     module = importlib.import_module("quadmesh.tri2quad")
@@ -214,7 +227,8 @@ def _digest(table, kind: str) -> str:
 @lru_cache(maxsize=None)
 def _sweep_and_reference(name: str, path: str):
     """The output with ``convex_quads=False`` and its entry in ``raw_sweep.json``,
-    which was written by the code of commit ab19e4e, before the re-cut existed.
+    which was written by the code of commit ab19e4e, before the re-cut existed
+    (the depths of donut_domain are newer, see their test).
     The C++ port and stored results are compared with that output."""
     sweep = _outputs(name)[1] if path == "default" else tri2quad(
         _load(name), convex_quads=False, fan_valence4=True)
@@ -232,9 +246,13 @@ def test_switched_off_output_is_the_old_output_bit_for_bit(name, path):
 
 @pytest.mark.parametrize("path", ["default", "fan"])
 @pytest.mark.parametrize("name", MESHES)
-def test_switched_off_depth_is_the_old_depth_bit_for_bit(name, path):
+def test_switched_off_depth_is_the_pinned_depth_bit_for_bit(name, path):
     """Apart from x and y, because the depth of inserted vertices is a choice of
     its own."""
+    # Pinned again for donut_domain, the only mesh here with a bed (depth 5 at
+    # every node): inserted vertices had depth 0 and now have the depth of the
+    # input surface, 5. Default fa58c89a90c2.. became 202a8911a53d.., fan
+    # 97ffe46596ed.. became 4d2783328a83... x, y and connectivity did not change.
     sweep, want = _sweep_and_reference(name, path)
     assert _digest(sweep.points[:, 2], "<f8") == want["z"]
 
@@ -245,7 +263,7 @@ PATCHES = {
     # A straight corner at 1; vertex 2 is a bend, so the cut 1-4 is enough.
     "straight, neighbour has a bend": (
         [[0, 0], [1, 0], [2, 0], [3, 0.8], [2.8, 1.8], [1.2, 1.4]],
-        [[0, 1, 2, 5], [2, 3, 4, 5]], "two quads", 0),
+        [[0, 1, 2, 5], [2, 3, 4, 5]], "no vertex", 0),
     # 0 to 3 are on one line: 1 and 2 both need an edge into the patch.
     "straight, neighbour straight too": (
         _ROW + [[3, 1], [1.5, 1.2]], [[0, 1, 2, 5], [2, 3, 4, 5]], "two vertices", 2),
@@ -263,10 +281,21 @@ def test_recut_of_one_patch(name):
     points, quads, kind, new = PATCHES[name]
     points, quads = np.array(points, dtype=float), np.array(quads)
     out, xy, report = convexify_arrays(quads, points)
-    assert report == (1, 0, {kind: 1}, new)
+    assert report == (1, 0, 0, {kind: 1}, new)
     assert len(xy) == len(points) + new
     assert len(nonconvex_rows(out, xy)) == 0
     _assert_same_region(quads, points, out, xy)
+
+
+def test_sharp_corner_is_removed_without_a_new_vertex():
+    """Both quads are convex, but one corner is 174 degrees wide. The other way to
+    cut the hexagon in two gives almost right angles."""
+    points = np.array([[0.6, 1.6], [-1.8, 0.6], [-1.4, -0.8], [-1.0, -1.8], [1.2, -1.4], [1.4, -0.2]])
+    quads = np.array([[0, 1, 2, 3], [3, 4, 5, 0]])
+    assert 0 < corner_sines(points[quads]).min() < 0.11
+    out, xy, report = convexify_arrays(quads, points)
+    assert report == (0, 0, 1, {"no vertex": 1}, 0)
+    assert corner_sines(xy[out]).min() > 0.9
 
 
 def test_isolated_quads_always_have_a_recut():

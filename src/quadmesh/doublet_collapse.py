@@ -18,6 +18,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from ._rows import is_quad_row, row_vertices
+from .cleanup_boundary_quads import _protected_mask
 from .remove_unused import remove_unused_vertices
 
 _is_quad_row = is_quad_row  # name imported by post_process
@@ -46,18 +47,22 @@ def fuse_doublet(row_a, row_b, v: int) -> Optional[list[int]]:
     return [other if w == v else w for w in a]
 
 
-def doublet_collapse(mesh: CHILmesh, compute_layers: bool = True) -> CHILmesh:
+def doublet_collapse(
+    mesh: CHILmesh, compute_layers: bool = True, protected_points=None
+) -> CHILmesh:
     """Collapse every valence-2 interior vert whose two adjacent elems are quads.
 
     Returns a new CHILmesh with affected pairs merged into single quads, and
     unreferenced verts pruned. Returns ``mesh`` itself when there is no doublet.
-    ``compute_layers=False`` skips the layer peel of the new mesh.
+    ``compute_layers=False`` skips the layer peel of the new mesh. A doublet
+    whose vertex lies at one of the ``(n, 2)`` ``protected_points`` stays.
     """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh  # No quads, nothing to do.
 
     bdy_verts = set(int(v) for v in mesh.boundary_node_indices())
-    int_verts = [v for v in range(mesh.n_verts) if v not in bdy_verts]
+    pinned = _protected_mask(mesh, protected_points)
+    int_verts = [v for v in range(mesh.n_verts) if v not in bdy_verts and not pinned[v]]
 
     n_elems = mesh.n_elems
     consumed = np.zeros(n_elems, dtype=bool)

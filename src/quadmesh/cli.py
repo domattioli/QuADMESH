@@ -11,7 +11,6 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
-from .depth import interpolate_depth
 from .pipeline import InteriorTriangleError, run_pipeline
 from .share_hint import maybe_log_share_hint
 from .quality_report import compute_quality_stats, format_quality_report
@@ -198,10 +197,6 @@ def main(argv=None) -> int:
         if polygon is None:
             raise  # not about the input: keep the traceback
         return fail(f"conversion failed: {exc}", 1)
-
-    out.points[:, 2] = interpolate_depth(
-        mesh.points, mesh.connectivity_list, out.points
-    )
 
     stats = compute_quality_stats(out)
     print(f"output: {out.n_elems} elems, {out.n_verts} verts")

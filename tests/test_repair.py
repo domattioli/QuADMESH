@@ -1,20 +1,32 @@
 """Tests for ``quadmesh.repair``.
 
 Covers ``_ear_clip``, ``_merge_tri_pairs_to_quads``, ``_fix_bowties``,
-``_snap_boundary_midpoints``, and the ``repair_mesh`` orchestrator.
+``_snap_boundary_midpoints``, the ``repair_mesh`` orchestrator and
+``repair_chilmesh``.
 """
 from __future__ import annotations
 
+from collections import Counter
+from pathlib import Path
+
+import chilmesh
 import numpy as np
 import pytest
+from chilmesh import CHILmesh
 
+import _validity as ref
+from quadmesh import tri2quad
+from quadmesh.post_process import post_process_routine
 from quadmesh.repair import (
     _ear_clip,
     _fix_bowties,
     _merge_tri_pairs_to_quads,
     _snap_boundary_midpoints,
+    repair_chilmesh,
     repair_mesh,
 )
+from quadmesh.validation import validate_mesh_elements
+from test_validation_defects import _break, _mixed_mesh, grid, moved, table
 
 
 def test_ear_clip_square():
@@ -132,3 +144,151 @@ def test_repair_mesh_preserves_padded_tri():
     assert conn_after.shape == conn.shape
     # padded tri row preserved
     assert conn_after[0, 0] == conn_after[0, 3]
+
+
+# ── a repair must never do harm ──────────────────────────────────────────────
+
+DATA = Path(chilmesh.__file__).parent / "data"
+
+
+def _boundary_edges(conn) -> set:
+    """Vertex pairs of the edges that one element uses."""
+    count = Counter(tuple(sorted(e)) for el in ref.elements(conn) for e in ref.ring(el))
+    return {e for e, uses in count.items() if uses == 1}
+
+
+def _area(points, conn) -> float:
+    return sum(ref.signed_area(points[list(el), :2]) for el in ref.elements(conn))
+
+
+def _categories(points, conn) -> Counter:
+    report = validate_mesh_elements(
+        table(points[:, :2], conn), forbid_interior_triangles=False)
+    return Counter(report.categories())
+
+
+def _with_depth(points) -> np.ndarray:
+    return np.c_[points, np.arange(len(points), dtype=float)]
+
+
+def _folding_grid(columns: str):
+    """5 x 5 unit squares as quads, or as triangles written in one of 3 ways."""
+    points, rows = grid(5)
+    if columns != "quads":
+        tail = {"abc": lambda t: t, "abca": lambda t: [*t, t[0]], "abcc": lambda t: [*t, t[2]]}
+        rows = [tail[columns](t) for a, b, c, d in rows for t in ([a, b, c], [a, c, d])]
+    return points, np.array(rows)
+
+
+# The listed seeds are meshes on which a repair step added a violation: an
+# untangled quad covered its neighbors, or a remesh made concave quads.
+@pytest.mark.parametrize("seed", [*range(40), 92, 139, 156, 237, 261, 262, 533, 746])
+def test_repair_of_a_broken_mesh_adds_no_violation_and_moves_nothing(seed):
+    points, rows = _break(*_mixed_mesh(seed), np.random.default_rng(seed))
+    points = _with_depth(points)
+    given = points.copy(), rows.copy()
+    conn, pts = repair_mesh(rows, points)
+
+    assert np.array_equal(points, given[0]) and np.array_equal(rows, given[1])
+    assert np.array_equal(pts, points)
+    before, after = _categories(points, rows), _categories(pts, conn)
+    assert after <= before, f"{before} became {after}"
+    on_boundary = {v for e in _boundary_edges(rows) for v in e}
+    assert on_boundary <= set(np.unique(conn).tolist())
+    again, _ = repair_mesh(conn, pts)
+    assert np.array_equal(again, conn)
+
+
+@pytest.mark.parametrize("order", [(0, 2, 1, 3), (0, 1, 3, 2)])
+@pytest.mark.parametrize("element", [0, 1, 5])
+def test_quad_with_scrambled_vertices_gets_its_edges_back(element, order):
+    """At a corner, on a side and in the interior of the grid."""
+    points, rows = grid(4)
+    broken = [list(r) for r in rows]
+    broken[element] = [rows[element][k] for k in order]
+    points = _with_depth(points)
+    assert _categories(points, broken)["SELF_INTERSECTING_QUAD"] == 1
+
+    conn, _ = repair_mesh(np.array(broken), points)
+
+    assert not _categories(points, conn)
+    assert {frozenset(r) for r in conn.tolist()} == {frozenset(r) for r in rows}
+    assert _boundary_edges(conn) == _boundary_edges(rows)
+
+
+@pytest.mark.parametrize("columns", ["quads", "abc", "abca", "abcc"])
+def test_fold_is_remeshed_inside_its_own_outline(columns):
+    """An inner vertex jumped out of its star. A repair of the elements around
+    it leaves no hole and no crack, in every way to write a triangle."""
+    points, rows = _folding_grid(columns)
+    fixed = 0
+    for vertex, (dx, dy) in ((14, (-0.9, 0.3)), (14, (1.6, 0.2)), (15, (1.3, 1.4)), (21, (0.3, -1.7))):
+        folded = _with_depth(moved(points, vertex, points[vertex] + (dx, dy)))
+        before = _categories(folded, rows)
+        assert before
+        conn, pts = repair_mesh(rows, folded)
+        after = _categories(pts, conn)
+        assert after <= before
+        assert np.array_equal(pts, folded)
+        assert _boundary_edges(conn) == _boundary_edges(rows)
+        if not after:
+            assert abs(_area(pts, conn) - 25.0) < 1e-9
+            fixed += 1
+    # No quad grid of this kind is mended yet, it is only not made worse.
+    assert fixed >= (columns != "quads")
+
+
+def test_repair_chilmesh_leaves_a_clean_mesh_alone():
+    """It moved every boundary vertex to the middle of its two neighbors, so
+    this grid of area 16 lost its corners and came back with area 12.4."""
+    points, rows = grid(4)
+    mesh = CHILmesh(np.array(rows), _with_depth(points), grid_name="grid")
+    out = repair_chilmesh(mesh)
+    assert np.array_equal(out.points, mesh.points)
+    assert np.array_equal(out.connectivity_list, mesh.connectivity_list)
+    assert out.grid_name == "grid" and out.n_layers > 0
+
+
+def test_repair_chilmesh_drops_only_the_vertices_that_it_freed():
+    """The boundary node lists follow the new numbering."""
+    points, rows = _folding_grid("abca")
+    folded = _with_depth(moved(points, 14, points[14] + (-0.9, 0.3)))
+    mesh = CHILmesh(rows.copy(), folded)
+    shore = np.array([30, 31, 32, 33, 34, 35])
+    mesh.boundary_segments = [{"kind": "land", "ibtype": 0, "nodes": shore}]
+    out = repair_chilmesh(mesh)
+    assert out.n_verts < mesh.n_verts  # otherwise the case tests nothing
+    kept = {tuple(p) for p in out.points.tolist()}
+    freed = [v for v, p in enumerate(folded.tolist()) if tuple(p) not in kept]
+    assert not {v for e in _boundary_edges(rows) for v in e} & set(freed)
+    (segment,) = out.boundary_segments
+    assert np.array_equal(out.points[segment["nodes"]], folded[shore])
+
+
+@pytest.mark.parametrize("keep", [False, True])
+@pytest.mark.parametrize("name", ["donut_domain.fort.14", "annulus_200pts.fort.14"])
+def test_post_process_with_repair_moves_no_boundary_vertex(name, keep):
+    """The repair is the last pass, so nothing after it can put a vertex back."""
+    quads = tri2quad(CHILmesh.read_from_fort14(DATA / name))
+    plain, repaired = (
+        post_process_routine(quads, repair=repair, preserve_boundary=keep)
+        for repair in (False, True))
+
+    def outline(mesh):
+        return {frozenset(tuple(mesh.points[v, :2]) for v in e)
+                for e in _boundary_edges(np.asarray(mesh.connectivity_list))}
+
+    assert outline(repaired) == outline(plain)
+    assert (_categories(repaired.points, repaired.connectivity_list)
+            <= _categories(plain.points, plain.connectivity_list))
+
+
+def test_only_inserted_midpoints_are_snapped():
+    """Vertices below ``mid_threshold`` are input vertices, corners included."""
+    points, rows = grid(3)
+    points = _with_depth(moved(points, 1, (1.0, 0.2)))
+    for threshold, snapped in ((0, []), (2, [2]), (len(points), [])):
+        _, pts = repair_mesh(np.array(rows), points, mid_threshold=threshold)
+        changed = np.flatnonzero((pts != points).any(axis=1)).tolist()
+        assert [v for v in changed if v < threshold] == []
+        assert set(snapped) <= set(changed)
