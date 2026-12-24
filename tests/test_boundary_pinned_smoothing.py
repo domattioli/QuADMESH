@@ -111,9 +111,11 @@ def test_preserve_boundary_keeps_original_vertices(name):
 # convex and 28 had a scaled Jacobian under 0.2. With depth 0 in the file the
 # same code lost 52. Now 28 are lost at any depth, no quad is poor or not
 # convex, and the worst scaled Jacobian is 0.41 (all re-measured).
+# The re-cut keeps new edges near the wanted size (503eac6): Block_O 5 -> 4,
+# annulus 21 -> 17 (re-measured before/after that change).
 DEFAULT_LOST = {
-    "Block_O.14": 5,
-    "annulus_200pts.fort.14": 21,
+    "Block_O.14": 4,
+    "annulus_200pts.fort.14": 17,
     "donut_domain.fort.14": 28,
     "structuredMesh1.14": 0,
 }

@@ -26,7 +26,12 @@ CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
 # 180 degrees or more (scaled Jacobian 0), all of them below 0.2. The re-cut in
 # ``quadmesh.convexify`` puts more quads in their place: 628, 1062, 383, of which
 # none is non-convex and none is below 0.2.
-DEFAULT_QUADS = {"5.08_admesh": 628, "5.08_constant": 1062, "7.62_constant": 383}
+# ``quadmesh._regular`` evens out the sweep when every boundary vertex is kept, as in
+# ``_run``: 503, 761, 335. Regular inner vertices 72, 80, 72 % -> 90, 92, 89 %; edges
+# under half the input size 10.0, 11.4, 6.1 % -> 0.6, 0.6, 1.4 %; worst scaled Jacobian
+# 0.42, 0.40, 0.44 -> 0.63, 0.41, 0.58. Edges over 1.4 times the size: 0.1, 0.7, 0.2 %
+# -> 0.6, 0.1, 0.4 %.
+DEFAULT_QUADS = {"5.08_admesh": 503, "5.08_constant": 761, "7.62_constant": 335}
 
 
 def _load(name):
