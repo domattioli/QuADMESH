@@ -18,7 +18,12 @@ State of 2026-12-24. The Python source it is measured against is commit 21c312c.
 | Convexity re-cut, on by default in Python | `convexify.py`, `convex_quads=True` | Quads with a straight corner on the boundary and non-convex quads inside stay in the output |
 | Guarded post-processing | `post_process.py`, `cleanup_boundary_quads.py`, `quad_vertex_merge.py`, `doublet_collapse.py` after 29f8077 | Post-processing can fold elements and can move or remove more boundary vertices than Python does |
 | Fan around a new node | `fan_valence4=True` | No such option |
-| Depth of inserted nodes | `depth.py` | An inserted node gets depth 0 instead of the depth of the input bed |
+| Protected points in every step | `preserve_boundary=True`, `protected_points=` | Partly there: `--preserve-boundary` and `PostProcessOptions::protected_points` exist, but only the boundary cleanup obeys them. Doublet removal, the quad-vertex merge and the smoother do not look at protected points, so an interior point in the list can move or disappear |
+| Warning about `protected_points` without `preserve_boundary` | `post_process_routine` | The list is ignored without a message |
+| Warning about a mesh without layers | `tri2quad_routine`, commit 6975c7e | The global matcher runs without a message |
+| Warning about interior triangles in the output | `tri2quad_routine`, commit 6975c7e | No message |
+| Warning about quads that stay non-convex | `convexify.warn_remaining` | No message, the re-cut is missing |
+| Depth of inserted and moved nodes | `depth.py`, `carry_depth` | An inserted node gets depth 0 and a moved node keeps its old depth. Python gives both the depth of the input bed at their place |
 | Areas measured from a vertex | commit 6af7598, five places in the sweep | Rounding only. The sign of the area of a tiny element far from the origin can be wrong |
 | Triangle rows with padding | `_rows.py`: `[a, b, c, a]` and `[a, b, c, c]` are triangles, wrong padding raises `ValueError` | The reader takes every row of four vertices as a quad, so `tri2quad` refuses the mesh with exit code 2 |
 | Check for interior triangles | `InteriorTriangleError` in `pipeline.py` | The program does not check its output |
@@ -28,7 +33,9 @@ State of 2026-12-24. The Python source it is measured against is commit 21c312c.
 
 The parity claim covers `tri2quad` on meshes with skeleton layers, before
 post-processing, with `convex_quads=False`. The command line programs always
-compute the layers. `LIVE_RESULT`
+compute the layers. Two comparisons back it: the stored cases (7 meshes, 4 stages
+each) and 43 meshes of 1 to 18 triangles converted by both programs from the same
+file. Neither shows a difference.
 
 Known differences and the smallest input found for each. `random_mesh(seed,
 cells)` is the function in `tests/python_oracle/oracle.py`; "differs" counts 43
@@ -41,7 +48,14 @@ meshes of 1 to 18 triangles, compared with Python at commit b257eb3.
 | Depth of an inserted node | the same triangle with depths 5, 6, 7 | node 4 has depth 0 | node 4 has depth 6.5 | every inserted node |
 | Fan option missing | `random_mesh(2, 3)`, 10 triangles | 6 quads | 8 quads with `fan_valence4=True, convex_quads=False` | 24 of 43 |
 | Padded triangle row | `1 4 1 2 3 1` in a `.14` file | exit code 2 | converted | every such row |
+| Last-resort insertion | `random_mesh(147, 6, grid=256)`, 52 triangles, `--no-post-process` | `(27, 26, 32, 33)` split at one side of vertex 27 | split at the other side, 3 of 30 elements differ | 0 of 43 |
 | No skeleton layers (library only) | `random_mesh(13, 4)`, 22 triangles, `compute_layers=False` | 3 of 12 elements differ | | 7 of 88 (up to 32 triangles) |
+
+The row "Last-resort insertion" is a fault in Python, not in the port.
+`SweepContext._insertion_plans` counts the elements next to a candidate with a
+variable that an earlier loop left behind, so a quad enters the valence cost as a
+triangle. C++ counts it as a quad. With that line corrected in Python both give
+the same elements.
 
 The last row is on purpose. Without layers the global matcher does all the work.
 Python breaks its ties by the iteration order of a set, C++ by the smallest id
