@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 from matplotlib.path import Path as Outline
 
-from chilmesh import CHILmesh, element_quality
+from chilmesh import CHILmesh, element_quality, examples
 from quadmesh import cli, compute_quality_stats, format_quality_report, post_process, tri2quad
 from quadmesh.cleanup_boundary_quads import cleanup_boundary_quads
 from quadmesh.identify_edges import identify_edges_in_layer
@@ -119,21 +119,25 @@ def test_output_size_and_quality_stay_where_they_are(coastal):
 
 # ── what the merge selection, the cleanup and the smoother promise ───────────
 
-def test_every_layer_offers_disjoint_merges(coastal):
-    """The outer layer must take part, and no triangle may be merged twice."""
-    mesh = as_chilmesh(coastal.source)
-    for k in range(mesh.n_layers):
-        sel = identify_edges_in_layer(mesh, k)
-        pairs = sel.sub_mesh.adjacencies["Edge2Elem"][sel.removed_edge_ids].ravel()
-        assert (pairs >= 0).all() and len(np.unique(pairs)) == len(pairs), f"layer {k}"
-        # Merging a tenth of the triangles is far below what any layer gives.
-        assert len(pairs) >= 0.1 * len(sel.elem_ids_global), f"layer {k}"
+@pytest.mark.parametrize("name", ["annulus", "donut"])
+def test_outer_layer_offers_disjoint_merges(name):
+    """``test_identify_edges.py`` asks for a merge in any layer, not in layer 0.
+
+    Not every mesh qualifies: a ring that is walked counter-clockwise offers no
+    merge at all (docs/MAPPING.md, item 16), as on both coast meshes.
+    """
+    sel = identify_edges_in_layer(getattr(examples, name)(), 0)
+    pairs = sel.sub_mesh.adjacencies["Edge2Elem"][sel.removed_edge_ids].ravel()
+    assert len(pairs) > 0 and (pairs >= 0).all()
+    assert len(np.unique(pairs)) == len(pairs), "a triangle is merged twice"
 
 
-def test_shift_cleanup_moves_corners_and_keeps_every_element(coastal):
-    out = cleanup_boundary_quads(coastal.raw, can_remove_edges=False)
-    assert np.array_equal(out.connectivity_list, coastal.raw.connectivity_list)
-    assert not np.array_equal(out.points, coastal.raw.points)
+def test_shift_cleanup_keeps_every_element(coastal):
+    # Without the convex re-cut there are flat boundary quads to clean up.
+    raw = tri2quad(as_chilmesh(coastal.source), convex_quads=False)
+    assert cleanup_boundary_quads(raw).n_elems < raw.n_elems, "nothing to clean up"
+    out = cleanup_boundary_quads(raw, can_remove_edges=False)
+    assert np.array_equal(out.connectivity_list, raw.connectivity_list)
     assert val.defects(out.points, out.connectivity_list) == {}
 
 

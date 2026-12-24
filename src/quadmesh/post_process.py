@@ -31,6 +31,7 @@ from .cleanup_boundary_quads import (
     corner_sines,
     gets_worse,
 )
+from .depth import carry_depth
 from .doublet_collapse import _is_quad_row, doublet_collapse
 from .quad_vertex_merge import quad_vertex_merge
 from .remove_unused import remove_unused_vertices
@@ -502,6 +503,7 @@ def post_process_routine(
     if repair:
         from .repair import repair_chilmesh
         mesh = repair_chilmesh(mesh)
+    mesh = carry_depth(source, mesh)
 
     # The rebuilds above skip the layer peel; the result needs it once (#137).
     # A mesh whose elements did not change has layers only if ``source`` had them.

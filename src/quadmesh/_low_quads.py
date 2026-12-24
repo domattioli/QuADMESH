@@ -143,12 +143,14 @@ def recut_low_quads(
     for r in low.tolist():
         if r in patches.changed:
             continue  # an earlier re-cut took this quad with it
-        chosen = _choose(patches, r)
+        # 0: every kind of re-cut may be tried, also those that add vertices. A new
+        # quad needs one when the bad corner lies between two boundary edges.
+        chosen = _choose(patches, r, 0.0)
         if chosen is None:
             continue
         cut = chosen[1]
         old = corner_sines(np.array(patches.xy), np.array([patches.rows[i] for i in cut.patch.rows]))
-        if cut.sine > old.min():
+        if cut.worst > old.min():
             patches.apply(cut)
     if not patches.changed:
         return conn, points
