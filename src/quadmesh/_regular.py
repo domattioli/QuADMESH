@@ -24,7 +24,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import numpy as np
 
-from .convexify import _splits
+from .convexify import _splits, _stars
 
 # Longest strip that is tried, in quads, and how many strips per start vertex.
 MAX_STRIP = 14
@@ -34,6 +34,8 @@ RELAX_SWEEPS = 6
 # Largest patch that is cut again, in quads, and how many cuts get a full trial.
 PATCH_QUADS = 4
 RECUTS_TRIED = 12
+# Largest patch outline that may get a new vertex.
+STAR_CORNERS = 10
 # Longest row of changes in ``_chains``, the cost it may run up, cuts per vertex.
 CHAIN = 6
 CHAIN_LOSS = 3.0
@@ -419,11 +421,12 @@ def _close_strips(net: QuadNet) -> int:
 
 
 @lru_cache(maxsize=None)
-def _patterns(n: int) -> Tuple[Tuple[Tuple[Row, ...], ...], np.ndarray]:
-    """The ways to cut an ``n``-gon into quads and the number of quads that each
-    one has at each corner."""
-    ways = _splits(n)
-    return ways, np.array([[sum(k in c for c in cells) for k in range(n)] for cells in ways])
+def _patterns(n: int) -> Tuple[Tuple[Tuple[Row, ...], ...], np.ndarray, np.ndarray]:
+    """The ways to cut an ``n``-gon into quads with at most one new vertex ``n``,
+    the number of quads that each has at each corner, and at the new vertex."""
+    ways = _splits(n) + (_stars(n) if n <= STAR_CORNERS else ())
+    count = np.array([[sum(k in c for c in cells) for k in range(n + 1)] for cells in ways])
+    return ways, count[:, :n], count[:, n]
 
 
 def _patches(net: QuadNet, v: int, most: int) -> List[Tuple[Tuple[int, ...], List[int]]]:
@@ -458,18 +461,25 @@ def _recuts(net: QuadNet, v: int, most: int, tried: int, least: float) -> List[_
     best ones for the valences, with their real gain."""
     ranked = []
     for k, (rows, loop) in enumerate(_patches(net, v, most)):
-        ways, count = _patterns(len(loop))
+        ways, count, inner = _patterns(len(loop))
         inside = np.array([sum(w in net.rows[r] for r in rows) for w in loop])
         rest = np.array([len(net.at[w]) for w in loop]) - inside
         now = sum(net._valence_cost(w, len(net.at[w])) for w in loop)
         costs = np.array([[net._valence_cost(w, m + c) for c in range(count.max() + 1)]
                           for w, m in zip(loop, rest.tolist(), strict=True)])
-        gain = now - costs[np.arange(len(loop)), count].sum(axis=1)
+        gain = now - costs[np.arange(len(loop)), count].sum(axis=1) - np.where(inner, (inner - 4) ** 2, 0)
         for i in np.flatnonzero(gain > min(-0.5, least)):
             ranked.append((-float(gain[i]), len(rows), k, int(i), rows, loop, ways[i]))
     ranked.sort(key=lambda t: t[:4])
-    out = [net.attempt(rows, [tuple(loop[i] for i in c) for c in cells], (), least)
-           for _, _, _, _, rows, loop, cells in ranked[:tried]]
+    out = []
+    for _, _, _, _, rows, loop, cells in ranked[:tried]:
+        n = len(loop)
+        new = ()
+        if any(n in c for c in cells):
+            ends = {loop[c[(c.index(n) + 1) % 4]] for c in cells if n in c}
+            new = ((sum(net.xy[w][0] for w in ends) / len(ends), sum(net.xy[w][1] for w in ends) / len(ends)),)
+        ids = [*loop, len(net.xy)]
+        out.append(net.attempt(rows, [tuple(ids[i] for i in c) for c in cells], new, least))
     return [c for c in out if c is not None]
 
 
@@ -563,7 +573,7 @@ def _chains(net: QuadNet, depth: int = CHAIN) -> int:
     return n
 
 
-def even_out(quads, points, size, keep, chains=2):
+def even_out(quads, points, size, keep, chains=0):
     """The net after both passes, twice."""
     net = QuadNet(quads, points, size, keep)
     done = []
