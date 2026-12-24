@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quadmesh"
-version = "0.2.6"
+version = "0.3.0"
 description = "QuADMESH converts an existing shallow-water triangulation into a quadrilateral mesh by merging adjacent triangle pairs layer by layer (https://github.com/domattioli/QuADMESH)."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,7 +16,7 @@ authors = [
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
-    "chilmesh>=1.5.5",
+    "chilmesh>=1.6.0,<3",
     "matplotlib>=3.6",
 ]
 

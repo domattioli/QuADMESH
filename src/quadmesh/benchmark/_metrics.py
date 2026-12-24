@@ -79,7 +79,8 @@ def residual_split(conn) -> tuple[int, int]:
 def boundary_preservation(in_points, in_conn, out_points, out_conn) -> tuple[int, int]:
     """(lost, added): lost = input boundary vertices with no coordinate match in the
     output boundary; added = output boundary vertices with no match in the input
-    boundary. Tolerance 1e-9 x bbox diagonal."""
+    boundary. Counted per place, because each side of a wall without thickness has
+    its own vertex. Tolerance 1e-9 x bbox diagonal."""
     ip = np.asarray(in_points, float)[:, :2]
     op = np.asarray(out_points, float)[:, :2]
     ib = np.array(sorted(boundary_vertices(in_conn)), dtype=int)
@@ -89,9 +90,13 @@ def boundary_preservation(in_points, in_conn, out_points, out_conn) -> tuple[int
     diag = float(np.linalg.norm(ip.max(0) - ip.min(0))) or 1.0
     tol = 1e-9 * diag
     a, b = ip[ib], op[ob]
-    unmatched_in = int((cKDTree(b).query(a)[0] > tol).sum())
-    new_out = int((cKDTree(a).query(b)[0] > tol).sum())
-    return unmatched_in, new_out
+
+    def missing(points, others) -> int:
+        here = cKDTree(points).query_ball_point(points, tol, return_length=True)
+        there = cKDTree(others).query_ball_point(points, tol, return_length=True)
+        return round(float(np.maximum(0, 1 - there / here).sum()))
+
+    return missing(a, b), missing(b, a)
 
 
 def row_from_result(mesh_name: str, input_mesh, result) -> BenchmarkRow:

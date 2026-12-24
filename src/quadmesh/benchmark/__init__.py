@@ -1,4 +1,4 @@
-"""Benchmark harness for comparing tri-to-quad meshers (spec 058)."""
+"""Benchmark for triangle-to-quad methods."""
 from ._metrics import BenchmarkRow
 from ._protocol import (
     Adapter,

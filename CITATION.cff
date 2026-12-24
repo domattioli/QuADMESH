@@ -15,7 +15,7 @@ authors:
 license: PolyForm-Noncommercial-1.0.0
 repository-code: "https://github.com/domattioli/QuADMESH"
 url: "https://github.com/domattioli/QuADMESH"
-version: 0.2.6
+version: 0.3.0
 # The release skill sets date-released at tag time.
 date-released: "2026-10-23"
 # Zenodo concept DOI: resolves to every version of this software.
@@ -36,4 +36,4 @@ preferred-citation:
   thesis-type: "Master's thesis"
   url: "http://rave.ohiolink.edu/etdc/view?acc_num=osu1500627779532088"
   doi: 10.5281/zenodo.23607233
-  notes: "DOI resolves to a corrected PDF with all references resolved; the OhioLINK copy was compiled without the bibliography pass."
+  notes: "The DOI resolves to a corrected PDF with all references resolved."

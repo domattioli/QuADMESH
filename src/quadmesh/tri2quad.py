@@ -1,33 +1,27 @@
-"""Tri-to-quad routine.
+"""Convert a triangle mesh into a quad mesh. Port of MATLAB ``Tri2QuadRoutine.m``.
 
-Pairs adjacent triangles into quadrilaterals. The pairing is computed by a
-**global triangle-adjacency matching biased to saturate interior triangles**:
-every triangle whose three edges are all interior (a "interior triangle") is
-guaranteed to be matched, so it is merged into a quad rather than left behind.
-Because an odd triangle count forces at least one unmatched triangle, the bias
-steers that residue onto the domain boundary, where a leftover triangle is
-acceptable.
-
-This guarantees **zero interior residual triangles** after matching (verified
-across the canonical fixtures). Only adjacent tri *pairs* are merged — no new
-points are inserted — so the matched output is conforming by construction.
-
-The leftover boundary triangles are then eliminated by ``_remove_boundary_tris``
-(a port of the MATLAB QuADMESH+ ``removeTrianglesFun`` on-mesh-boundary path:
-edge removal for single-boundary-edge tris, truncation otherwise), making the
-final result **quad-pure** by default. Pass ``remove_boundary_tris=False`` to
-keep the quad-*dominant* matched output (padded boundary tris).
+The layer sweep goes from the innermost layer outward. In each layer it merges
+pairs of adjacent triangles into quads and closes every leftover triangle with a
+new vertex. A mesh without layers goes through the experimental global matcher
+(docs/algorithm.md, section 5). Later steps close the triangles that are still
+left and re-cut quads that are not strictly convex.
 """
 
 from __future__ import annotations
 
 import heapq
+import warnings
 from collections import deque
 from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
 from chilmesh import CHILmesh
+
+from ._rows import quad_row_mask
+from ._walk_tris import close_interior_tris
+from .convexify import convexify_arrays, warn_remaining
+from .depth import carry_depth
 
 
 def _tri_edges(tri) -> List[Tuple[int, int]]:
@@ -87,6 +81,7 @@ def _quad_ok(p: np.ndarray) -> bool:
         return False
     if _segments_cross(p[1], p[2], p[3], p[0]):
         return False
+    p = p - p[0]  # absolute coordinates lose the digits of a tiny quad
     area2 = float(
         np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
     )
@@ -181,35 +176,47 @@ def _match_tris_to_quads(
             used.add(a)
             used.add(b)
 
-    def augment(start: int) -> bool:
-        """Alternating-path search to match a stranded interior tri by
-        rerouting an existing match (frees a boundary residue instead)."""
+    def rematch(w: int, prev: Dict[int, Optional[int]]) -> None:
+        """Match ``w`` with the triangle before it, and so on back to the start."""
+        while w is not None:
+            u = prev[w]
+            matched[w] = u
+            matched[u] = w
+            used.update((w, u))
+            w = prev[u]
+
+    def augment(start: int, swap: bool) -> bool:
+        """Match the free interior triangle ``start`` by rerouting matches.
+
+        An alternating path to another free triangle matches both ends. If
+        there is none (always so for the last one of an odd number) and
+        ``swap`` is set, a path to the nearest matched boundary triangle
+        leaves that one free instead."""
         prev: Dict[int, Optional[int]] = {start: None}
         queue = deque([start])
+        spare = None  # boundary triangle that gives up its partner
         while queue:
             u = queue.popleft()
             for w in adj[u]:
                 if w in prev:
                     continue
                 if w not in used:  # free vertex → augment along path
-                    path = [w, u]
-                    x = u
-                    while prev[x] is not None:
-                        x = prev[x]
-                        path.append(x)
-                    for k in range(0, len(path) - 1, 2):
-                        a, b = path[k], path[k + 1]
-                        matched[a] = b
-                        matched[b] = a
-                        used.add(a)
-                        used.add(b)
+                    prev[w] = u
+                    rematch(w, prev)
                     return True
                 partner = matched.get(w)
                 if partner is not None and partner not in prev:
                     prev[w] = u
                     prev[partner] = w
                     queue.append(partner)
-        return False
+                    if swap and spare is None and partner not in interior:
+                        spare = partner
+        if spare is None:
+            return False
+        del matched[spare]
+        used.discard(spare)
+        rematch(prev[spare], prev)
+        return True
 
     # Greedy match, interior triangles first, most-constrained (fewest free
     # neighbors) first, via a lazy heap. Near-linear: each match only updates
@@ -248,9 +255,11 @@ def _match_tris_to_quads(
                     heapq.heappush(heap, (prio(nb), free_deg[nb], nb))
 
     # Fixup: any interior triangle still unmatched → reroute via augmenting path.
-    for i in list(interior):
-        if i not in used:
-            augment(i)
+    # The swap comes last: a free triangle can still be the end of a later path.
+    for swap in (False, True):
+        for i in list(interior):
+            if i not in used:
+                augment(i, swap)
 
     quads: List[Tuple[int, int, int, int]] = []
     seen: Set[Tuple[int, int]] = set()
@@ -267,7 +276,7 @@ def _match_tris_to_quads(
         o1 = next(int(v) for v in tris[i] if int(v) not in shared)
         o2 = next(int(v) for v in tris[j] if int(v) not in shared)
         quad = [o1, a, o2, b]
-        p = P[quad]
+        p = P[quad] - P[o1]  # relative, else a tiny quad loses its digits
         area2 = np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         if area2 < 0:
             quad = [o1, b, o2, a]
@@ -425,7 +434,7 @@ def _edge_swap_tri_pairs(
     ]
 
     def ccw(qd: List[int]) -> List[int]:
-        p = P[qd]
+        p = P[qd] - P[qd[0]]  # relative, else a tiny quad loses its digits
         area2 = float(
             np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         )
@@ -530,6 +539,7 @@ def _point_insert_tri_pairs(
     quads: List[Tuple[int, int, int, int]],
     tris: np.ndarray,
     points: np.ndarray,
+    kept=None,
 ) -> Tuple[List[Tuple[int, int, int, int]], np.ndarray, np.ndarray]:
     """Clear lone residual tris by point insertion (thesis edge insertion).
 
@@ -547,6 +557,8 @@ def _point_insert_tri_pairs(
     (``_quad_ok``) and min quality >= 0.1; a tri with no domain-boundary edge
     is left as is. Iterates to a fixpoint.
 
+    ``kept``: triangles beside ``tris`` and ``quads`` that stay as they are.
+
     Returns ``(quads, remaining_tris, points)`` with new points appended to
     ``points``.
     """
@@ -556,12 +568,15 @@ def _point_insert_tri_pairs(
     ]
 
     def ccw(qd: List[int], P: np.ndarray) -> List[int]:
-        p = P[qd]
+        p = P[qd] - P[qd[0]]  # relative, else a tiny quad loses its digits
         area2 = float(
             np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         )
         return qd if area2 > 0 else qd[::-1]
 
+    # Edges of the triangles that stay: an element is on their other side.
+    kept_edges = set() if kept is None else {
+        tuple(sorted((t[i - 1], t[i]))) for t in np.asarray(kept).tolist() for i in range(3)}
     changed = True
     while changed:
         changed = False
@@ -610,7 +625,8 @@ def _point_insert_tri_pairs(
                 bdy = []
                 for k in range(3):
                     a_, b_ = e[k], e[(k + 1) % 3]
-                    if len(edge2elem[tuple(sorted((a_, b_)))]) == 1:
+                    ab = tuple(sorted((a_, b_)))
+                    if len(edge2elem[ab]) == 1 and ab not in kept_edges:
                         bdy.append((a_, b_))
                 if not bdy:
                     continue
@@ -625,10 +641,14 @@ def _point_insert_tri_pairs(
                     bq, bsel = -1.0, None
                     for pxy in cands:
                         tmp = np.vstack([pts[:, :2], pxy.reshape(1, -1), mxy.reshape(1, -1)])
-                        qs = [ccw([hexa[0], hexa[1], hexa[2], pt], tmp),
-                              ccw([hexa[2], hexa[3], hexa[4], pt], tmp),
-                              ccw([hexa[4], hexa[5], hexa[0], pt], tmp)]
-                        if all(_quad_ok(tmp[qq]) for qq in qs):
+                        raw = [[hexa[0], hexa[1], hexa[2], pt],
+                               [hexa[2], hexa[3], hexa[4], pt],
+                               [hexa[4], hexa[5], hexa[0], pt]]
+                        qs = [ccw(qq, tmp) for qq in raw]
+                        # ``p`` outside a concave outline turns one quad over,
+                        # and it then overlaps the others.
+                        same_way = len({qq is rr for qq, rr in zip(qs, raw, strict=True)}) == 1
+                        if same_way and all(_quad_ok(tmp[qq]) for qq in qs):
                             mq = min(_quad_quality(tmp[qq]) for qq in qs)
                             if mq > bq:
                                 bq, bsel = mq, (pxy, [list(qq) for qq in qs])
@@ -773,14 +793,12 @@ def fold_bridge_quads(
     quads: List[List[int]],
     flagged_edges: Set[Tuple[int, int]],
 ) -> List[int]:
-    """Indices of quads that bridge a fold seam (QuADMesh #33).
+    """Indices of the quads that bridge a fold seam.
 
-    A *fold-bridge quad* is a quadmesh+-matched quad whose diagonal (the merged
-    triangles' shared edge) is a **flagged edge** — an interior edge whose both
-    endpoints are inner vertices, marking where a self-folding layer's two
-    bordering strips meet (thesis p39 / Figure 4.1). The quadmesh+ matcher
-    forbids these merges (#31); this metric makes the defect class measurable
-    and regression-pinnable rather than relying on a bespoke per-test probe.
+    Such a quad was merged across a **flagged edge**: an interior edge whose both
+    endpoints are inner vertices of its layer. It marks where the two strips of a
+    self-folding layer meet (thesis p39, Figure 4.1). The matcher forbids these
+    merges.
 
     Args:
         quads: list of 4-vertex quads ``[q0, q1, q2, q3]`` (diagonals are
@@ -790,8 +808,7 @@ def fold_bridge_quads(
             returned by :func:`_sweep_pairs`.
 
     Returns:
-        Indices into ``quads`` of every quad whose either diagonal is flagged.
-        Empty list ⇒ no fold bridges (the faithful invariant).
+        Indices into ``quads`` of every quad with a flagged diagonal.
     """
     offenders: List[int] = []
     for idx, q in enumerate(quads):
@@ -1079,6 +1096,31 @@ def _quadmesh_plus_per_layer(
             points_out, refused, tris_out, bset_out)
 
 
+def _require_triangles(conn: np.ndarray) -> None:
+    """Raise ``ValueError`` unless every row of ``conn`` is a triangle that this
+    code and CHILmesh read the same way: three columns, or a fourth one that
+    repeats the first or the third vertex. The code reads only three columns, so
+    half of a quad would be lost without a word. From ``[a, b, c, b]`` CHILmesh
+    builds no edge ``c-a``, which leaves interior triangles in the output."""
+    n_quads = int(quad_row_mask(conn).sum())
+    if n_quads:
+        raise ValueError(
+            f"the mesh holds {n_quads} quadrilateral element(s); "
+            "only a triangular mesh can be converted"
+        )
+    if conn.ndim == 2 and conn.shape[1] > 3:
+        a, b, c, last = conn[:, :4].T
+        good = (a != b) & (b != c) & (c != a) & ((last == a) | (last == c)) & (conn >= 0).all(axis=1)
+        wrong = np.flatnonzero(~good)
+        if wrong.size:
+            raise ValueError(
+                f"{wrong.size} triangle row(s) are padded in a way that cannot be read, "
+                f"the first is row {wrong[0]}: {conn[wrong[0]].tolist()}. Repeat a vertex "
+                "in the last column, as in [a, b, c, a] or [a, b, c, c], or give the "
+                "triangles as a table with three columns"
+            )
+
+
 def tri2quad_routine(
     domain: CHILmesh,
     can_remove_edges: bool = True,
@@ -1090,52 +1132,62 @@ def tri2quad_routine(
     point_insert: bool = True,
     refuse_boundary_merge: bool = False,
     fan_valence4: bool = False,
+    convex_quads: bool = True,
 ) -> CHILmesh:
-    """Convert ``domain`` (triangular) into a quad CHILmesh.
+    """Convert the triangle mesh ``domain`` into a quad mesh.
 
-    Adjacent triangles are paired into quadrilaterals via interior-saturating
-    matching, guaranteeing zero interior residual triangles. The leftover
-    boundary triangles are then eliminated (``removeTrianglesFun`` port) so the
-    result is **quad-pure**: ``n_bdy == 1`` tris are squeezed out via edge
-    removal, ``n_bdy >= 2`` tris are truncated.
+    The output has no interior triangle (one without an edge on the domain
+    boundary); if one is left, a UserWarning says so. ``domain`` is not changed.
 
     Args:
-        domain: Triangular CHILmesh to convert.
-        can_remove_edges: Allow boundary-edge collapse (squeeze) for ``n_bdy``
-            == 1 leftover tris. If False, those tris are dropped instead.
-        parent: Original parent mesh; only used to inherit ``grid_name``.
-        aggressive: Reserved; currently unused.
-        remove_boundary_tris: Eliminate leftover boundary triangles for a
-            quad-pure result (default). Set False to emit them as padded rows
-            (quad-dominant — the prior matching-only behaviour).
-        method: ``"quadmesh+"`` (default and only method) = the published
-            QuADMESH+ layer-ordered sweep (Ch 4 priority: innermost layer
-            first, IE before OE) + augmenting-path saturation — **zero
-            interior residual tris**, requires skeleton layers. ``"layered"``
-            is accepted as a mechanism-name alias. ``"faithful"`` and
-            ``"matching"`` were removed entirely per #46 (2026-06-12) and now
-            raise ``ValueError``.
-        minimize_boundary_change: prefer ops that do not alter ORIGINAL boundary
-            vertices when clearing residual boundary tris — drop (preserve a,b)
-            over squeeze (collapse, which moves+deletes them). ``None`` →
-            auto: True (preserve original boundary vertices).
-        point_insert: layered path only — clear remaining lone boundary tris by
-            pairing each with a neighbour quad + inserting an interior point →
-            two quads (quad-pure, every original vertex preserved). Default True.
-            Set False to leave them as residual tris (quad-dominant, higher
-            per-element quality; point placement is currently crude/centroid).
-        refuse_boundary_merge: opt-in (#98 option A, default OFF). When True,
-            leftover boundary tris with 2-3 domain-boundary edges are emitted as
-            boundary triangles (mixed tri/quad mesh) instead of being merged into
-            degenerate ~180-degree quads. Default OFF = byte-identical behavior.
-        fan_valence4: opt-in (#133, default OFF). Close a leftover tri on an
-            interior ring edge with a 3-triangle fan around a new node, and
-            steer the layer matcher so the node ends with valence 4.
+        domain: Triangle mesh. If its table has four columns, the last one must
+            repeat the first or the third vertex.
+        can_remove_edges: Has an effect only with ``minimize_boundary_change=False``:
+            True collapses the boundary edge of a leftover triangle that has one
+            such edge, False cuts the triangle off.
+        parent: Mesh that gives the output its ``grid_name``. Default: ``domain``.
+        aggressive: Reserved, no effect.
+        remove_boundary_tris: False lets a leftover triangle stay at the boundary
+            where closing it takes a new vertex on a boundary edge, and turns
+            ``minimize_boundary_change=False`` off. Such triangles come from very
+            uneven meshes; most output does not change. To keep boundary triangles
+            of the layer sweep, use ``refuse_boundary_merge``.
+        method: ``"quadmesh+"`` or its alias ``"layered"``, the layer sweep.
+            ``"faithful"`` and ``"matching"`` were removed.
+        minimize_boundary_change: None or True keeps every boundary vertex of
+            ``domain``. False cuts leftover boundary triangles off or collapses
+            their boundary edge.
+        point_insert: Close a boundary triangle that is still left with one new
+            vertex inside and one on its boundary edge. False skips this step only:
+            the layer sweep and ``convex_quads`` add vertices too.
+        refuse_boundary_merge: True leaves a leftover triangle with two or three
+            boundary edges as a triangle, so the output can be a mixed mesh.
+        fan_valence4: True closes a leftover triangle on an interior ring edge with
+            three triangles around a new vertex, and pairs them so that the vertex
+            ends with valence 4.
+        convex_quads: Re-cut every quad that is not strictly convex
+            (``convexify.convexify_arrays``). This adds interior vertices and moves
+            none. False gives the output of the layer sweep, which has quads with a
+            straight corner on the boundary and quads with a reflex corner inside.
 
     Returns:
-        A new CHILmesh of quads (quad-pure by default), or quads plus residual
-        boundary triangles (padded) when ``remove_boundary_tris`` is False.
+        A new CHILmesh. A triangle in it is a row ``[a, b, c, c]``.
+
+    Raises:
+        ValueError: ``domain`` holds a quad or a triangle row that is padded another
+            way than ``[a, b, c, a]`` or ``[a, b, c, c]``, or ``method`` is unknown.
+
+    Warns:
+        UserWarning: ``domain`` has no layers (``compute_layers=False``), so the
+            experimental global matcher runs and not the layer sweep.
+        UserWarning: the output holds interior triangles; the message has their
+            number.
+        RuntimeWarning: ``convex_quads`` is on and some quads could not be made
+            strictly convex. That happens only for a quad whose outline crosses
+            or touches itself, or is extremely thin.
     """
+    _require_triangles(np.asarray(domain.connectivity_list))
+
     if parent is None:
         parent = domain
 
@@ -1149,8 +1201,7 @@ def tri2quad_routine(
 
     if method in ("faithful", "matching"):
         raise ValueError(
-            f"method={method!r} was removed (QuADMesh#46, 2026-06-12); "
-            "use 'quadmesh+' (the published QuADMESH+ layer-ordered sweep)"
+            f"method={method!r} was removed; use 'quadmesh+'"
         )
 
     if method == "layered":
@@ -1181,7 +1232,15 @@ def tri2quad_routine(
                 for k, v in saved.items():
                     setattr(domain, k, v)
         else:
-            # No skeleton layers (e.g. mesh too coarse) — degrade gracefully.
+            # No skeleton layers: the global matcher (docs/algorithm.md, section 5).
+            warnings.warn(
+                "the mesh has no layers, so tri2quad uses the experimental global "
+                "matcher and not the QuADMESH+ layer sweep; the output differs. For "
+                "the layer sweep read or build the mesh with compute_layers=True, "
+                "the default of CHILmesh",
+                UserWarning,
+                stacklevel=2,
+            )
             refused_idx: set = set()
             bset_sweep = None
             prio = _layer_priority(domain, len(tris))
@@ -1213,12 +1272,20 @@ def tri2quad_routine(
     if surviving_tris.size > 0 and quads:
         quads, surviving_tris = _edge_swap_tri_pairs(quads, surviving_tris, points)
 
+    # Interior triangles that the sweep could not close without folding an element
+    # (very uneven meshes): walk them to another triangle or to the boundary.
+    if surviving_tris.size > 0 and quads:
+        quads, surviving_tris, points = close_interior_tris(
+            quads, surviving_tris, points, kept=tris[sorted(refused_idx)] if refused_idx else None,
+            split_boundary=remove_boundary_tris and not refuse_boundary_merge)
+
     # Point insertion: clear remaining lone tris by pairing each with a neighbour
     # quad (pentagon) + an interior point -> 2 quads. Adds resolution, preserves
     # every original (incl. boundary) vertex. Makes the quadmesh+ path quad-pure.
     if point_insert and method == "layered" and surviving_tris.size > 0 and quads:
         quads, surviving_tris, points = _point_insert_tri_pairs(
-            quads, surviving_tris, points
+            quads, surviving_tris, points,
+            kept=tris[sorted(refused_idx)] if refused_idx else None,
         )
 
     # #98 option A: append refused boundary tris as padded triangles AFTER all
@@ -1248,6 +1315,10 @@ def tri2quad_routine(
         quads_arr, points, _ = resplit_straight_boundary_quads(
             quads_arr, points, SweepContext.MIN_SINE)
 
+    if convex_quads and quads_arr.size > 0:
+        quads_arr, points, report = convexify_arrays(quads_arr, points)
+        warn_remaining(report)
+
     if quads_arr.size > 0 and surviving_tris.size > 0:
         tris_padded = np.hstack([surviving_tris, surviving_tris[:, [2]]])
         conn_out = np.vstack([quads_arr, tris_padded])
@@ -1262,4 +1333,18 @@ def tri2quad_routine(
     conn_out = remap[conn_out]
     pts_out = points[used]
 
-    return CHILmesh(conn_out, pts_out, grid_name=getattr(parent, "grid_name", None))
+    out = CHILmesh(conn_out, pts_out, grid_name=getattr(parent, "grid_name", None))
+    if surviving_tris.size > 0:
+        # Imported here because pipeline imports this module.
+        from .pipeline import interior_triangle_rows
+
+        n_interior = len(interior_triangle_rows(out))
+        if n_interior:
+            warnings.warn(
+                f"tri2quad left {n_interior} interior triangle(s) in the output "
+                "(see quadmesh.interior_triangle_rows); run_pipeline refuses such "
+                "a mesh",
+                UserWarning,
+                stacklevel=2,
+            )
+    return carry_depth(domain, out)

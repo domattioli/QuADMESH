@@ -1,5 +1,5 @@
 // T020: tri2quad.py _remove_boundary_tris (280-399), _edge_swap_tri_pairs
-// (402-501), _ordered_loop (504-526), _point_insert_tri_pairs (529-665).
+// (402-501), _ordered_loop (504-526), _point_insert_tri_pairs.
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -23,6 +23,51 @@ std::vector<int> ccw_list(const std::vector<int>& qd, const std::function<XY(int
 
 bool quad_ok_ids(const std::vector<int>& q, const std::function<XY(int)>& P) {
     return quad_ok({P(q[0]), P(q[1]), P(q[2]), P(q[3])});
+}
+
+XY mean_of(const std::vector<XY>& p) {
+    XY c{0.0, 0.0};
+    for (const XY& q : p) {
+        c[0] += q[0];
+        c[1] += q[1];
+    }
+    const double n = static_cast<double>(p.size());
+    return {c[0] / n, c[1] / n};
+}
+
+struct Box {
+    XY lo, hi;
+};
+Box box_of(const std::vector<XY>& p) {
+    Box b{p[0], p[0]};
+    for (const XY& q : p)
+        for (int c = 0; c < 2; ++c) {
+            b.lo[c] = std::min(b.lo[c], q[c]);
+            b.hi[c] = std::max(b.hi[c], q[c]);
+        }
+    return b;
+}
+
+// Positions tried for the interior point of a hexagon whose first corner is
+// the boundary midpoint, in Python's order: three centres, a 4 x 4 grid over
+// the bounding box, then offsets from each edge toward the centre.
+std::vector<XY> hexagon_candidates(const std::vector<XY>& HP, const XY& centroid5, double diag) {
+    const XY cen = mean_of(HP);
+    std::vector<XY> out{cen, {0.5 * (cen[0] + HP[0][0]), 0.5 * (cen[1] + HP[0][1])}, centroid5};
+    const Box b = box_of(HP);
+    const double sx = (b.hi[0] - b.lo[0]) / 5.0, sy = (b.hi[1] - b.lo[1]) / 5.0;  // np.linspace(lo, hi, 6)
+    for (int i = 1; i <= 4; ++i)
+        for (int j = 1; j <= 4; ++j) out.push_back({i * sx + b.lo[0], j * sy + b.lo[1]});
+    for (std::size_t k = 0; k < 6; ++k) {
+        const XY &p0 = HP[k], &p1 = HP[(k + 1) % 6];
+        const XY em{0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])};
+        const XY inw{cen[0] - em[0], cen[1] - em[1]};
+        const double nrm = std::sqrt(inw[0] * inw[0] + inw[1] * inw[1]);
+        if (!(nrm > 1e-12)) continue;
+        for (double t : {0.1, 0.2, 0.3})
+            out.push_back({em[0] + t * diag * inw[0] / nrm, em[1] + t * diag * inw[1] / nrm});
+    }
+    return out;
 }
 
 }  // namespace
@@ -299,96 +344,72 @@ void point_insert_tri_pairs(std::vector<Elem>& quads, std::vector<Tri3>& tris, s
                 const auto loop_opt = ordered_loop(perim);
                 if (!loop_opt || loop_opt->size() != 5) continue;
                 const std::vector<int>& loop = *loop_opt;
-                XY LP[5];
+                // A pentagon has an odd number of sides, so quads alone cannot
+                // cover it. Split one domain-boundary edge of the tri at its
+                // midpoint m; the hexagon (m, L1..L5) plus an interior point p
+                // gives three quads. No domain-boundary edge: the tri stays.
+                std::vector<IPair> bdy;
+                for (int k = 0; k < 3; ++k)
+                    if (edge2elem[pair_key(e[k], e[(k + 1) % 3])].size() == 1) bdy.push_back({e[k], e[(k + 1) % 3]});
+                if (bdy.empty()) continue;
+                std::vector<XY> LP;
                 double zs = 0.0;
-                for (int k = 0; k < 5; ++k) {
-                    LP[k] = xy_of(pts[loop[k]]);
-                    zs += pts[loop[k]][2];
+                for (int v : loop) {
+                    LP.push_back(xy_of(pts[v]));
+                    zs += pts[v][2];
                 }
-                const double zc = zs / 5.0;
-                XY centroid{0.0, 0.0};
-                XY mn = LP[0], mx = LP[0];
-                for (int k = 0; k < 5; ++k) {
-                    centroid[0] += LP[k][0];
-                    centroid[1] += LP[k][1];
-                    for (int c = 0; c < 2; ++c) {
-                        mn[c] = std::min(mn[c], LP[k][c]);
-                        mx[c] = std::max(mx[c], LP[k][c]);
-                    }
-                }
-                centroid[0] /= 5.0;
-                centroid[1] /= 5.0;
-                std::vector<XY> std_cand{centroid};
-                auto lin = [](double a, double b) {
-                    std::array<double, 4> r;
-                    const double step = (b - a) / 5.0;
-                    for (int k = 1; k <= 4; ++k) r[k - 1] = k * step + a;
-                    return r;
-                };
-                const auto xs = lin(mn[0], mx[0]);
-                const auto ys = lin(mn[1], mx[1]);
-                for (double x : xs)
-                    for (double y : ys) std_cand.push_back({x, y});
-                const double dx = mx[0] - mn[0], dy = mx[1] - mn[1];
+                const Box box5 = box_of(LP);
+                const double dx = box5.hi[0] - box5.lo[0], dy = box5.hi[1] - box5.lo[1];
                 const double diag = std::sqrt(dx * dx + dy * dy);
-                std::vector<XY> fb_cand;
-                for (int k = 0; k < 5; ++k)
-                    fb_cand.push_back({0.5 * (LP[k][0] + LP[(k + 2) % 5][0]), 0.5 * (LP[k][1] + LP[(k + 2) % 5][1])});
-                for (int k = 0; k < 5; ++k) {
-                    const XY em{0.5 * (LP[k][0] + LP[(k + 1) % 5][0]), 0.5 * (LP[k][1] + LP[(k + 1) % 5][1])};
-                    XY inw{centroid[0] - em[0], centroid[1] - em[1]};
-                    const double nrm = std::sqrt(inw[0] * inw[0] + inw[1] * inw[1]);
-                    if (nrm < 1e-12) continue;
-                    inw[0] /= nrm;
-                    inw[1] /= nrm;
-                    for (double t : {0.1, 0.2, 0.3, 0.4}) {
-                        const double s = t * diag;
-                        fb_cand.push_back({em[0] + s * inw[0], em[1] + s * inw[1]});
-                    }
-                }
-                const int pt = static_cast<int>(pts.size());
+                const int pt = static_cast<int>(pts.size());  // temporary ids
+                const int mt = pt + 1;
                 struct Sel {
-                    XY p;
-                    std::vector<int> q1, q2;
+                    XY p, m;
+                    IPair edge;
+                    std::vector<std::vector<int>> quads;
                 };
-                auto scan = [&](const std::vector<XY>& cands) {
+                double best_q = -1.0;
+                std::optional<Sel> best;
+                for (const IPair& be : bdy) {
+                    const int ia = static_cast<int>(std::find(loop.begin(), loop.end(), be[0]) - loop.begin());
+                    const int ib = static_cast<int>(std::find(loop.begin(), loop.end(), be[1]) - loop.begin());
+                    const int first = (ia + 1) % 5 == ib ? ib : ia;
+                    std::vector<int> hexa{mt};
+                    for (int k = 0; k < 5; ++k) hexa.push_back(loop[(first + k) % 5]);
+                    const XY mxy{0.5 * (pts[be[0]][0] + pts[be[1]][0]), 0.5 * (pts[be[0]][1] + pts[be[1]][1])};
+                    std::vector<XY> HP{mxy};
+                    for (int k = 1; k < 6; ++k) HP.push_back(xy_of(pts[hexa[k]]));
                     double bq = -1.0;
                     std::optional<Sel> bsel;
-                    for (const XY& pxy : cands) {
-                        auto P = [&](int v) { return v == pt ? pxy : xy_of(pts[v]); };
-                        for (int r = 0; r < 5; ++r) {
-                            int L[5];
-                            for (int k = 0; k < 5; ++k) L[k] = loop[(r + k) % 5];
-                            std::vector<int> q1 = ccw_list({L[0], L[1], L[2], pt}, P);
-                            std::vector<int> q2 = ccw_list({L[2], L[3], L[4], pt}, P);
-                            if (quad_ok_ids(q1, P) && quad_ok_ids(q2, P)) {
-                                const double mq =
-                                    std::min(quad_quality({P(q1[0]), P(q1[1]), P(q1[2]), P(q1[3])}),
-                                             quad_quality({P(q2[0]), P(q2[1]), P(q2[2]), P(q2[3])}));
-                                if (mq > bq) {
-                                    bq = mq;
-                                    bsel = Sel{pxy, q1, q2};
-                                }
-                            }
+                    for (const XY& pxy : hexagon_candidates(HP, mean_of(LP), diag)) {
+                        auto P = [&](int v) { return v == pt ? pxy : v == mt ? mxy : xy_of(pts[v]); };
+                        std::vector<std::vector<int>> qs{ccw_list({hexa[0], hexa[1], hexa[2], pt}, P),
+                                                         ccw_list({hexa[2], hexa[3], hexa[4], pt}, P),
+                                                         ccw_list({hexa[4], hexa[5], hexa[0], pt}, P)};
+                        double mq = 1.0;
+                        bool ok = true;
+                        for (const auto& qd : qs) {
+                            ok = ok && quad_ok_ids(qd, P);
+                            if (ok) mq = std::min(mq, quad_quality({P(qd[0]), P(qd[1]), P(qd[2]), P(qd[3])}));
+                        }
+                        if (ok && mq > bq) {
+                            bq = mq;
+                            bsel = Sel{pxy, mxy, be, qs};
                         }
                     }
-                    return std::make_pair(bq, bsel);
-                };
-                auto [best_q, best] = scan(std_cand);
-                if (!best || best_q < 0.1) {
-                    auto [fb_q, fb] = scan(fb_cand);
-                    if (fb && fb_q >= 0.3) {
-                        best_q = fb_q;
-                        best = fb;
+                    if (bsel && bq > best_q) {
+                        best_q = bq;
+                        best = bsel;
                     }
                 }
                 if (!best || best_q < 0.1) continue;
                 const int pid = static_cast<int>(pts.size() + new_pts.size());
-                new_pts.push_back({best->p[0], best->p[1], zc});
-                for (const auto* ql : {&best->q1, &best->q2}) {
-                    std::vector<int> ne;
-                    for (int v : *ql) ne.push_back(v == pt ? pid : v);
-                    new_elems.push_back(ne);
+                const int mid = pid + 1;
+                new_pts.push_back({best->p[0], best->p[1], zs / 5.0});
+                new_pts.push_back({best->m[0], best->m[1], 0.5 * (pts[best->edge[0]][2] + pts[best->edge[1]][2])});
+                for (std::vector<int> qd : best->quads) {
+                    for (int& v : qd) v = v == pt ? pid : v == mt ? mid : v;
+                    new_elems.push_back(std::move(qd));
                 }
                 consumed.insert(ti);
                 consumed.insert(q);

@@ -1,4 +1,4 @@
-"""Command-line driver. Replaces MATLAB Main.m for the headless case."""
+"""The ``quadmesh`` command. Replaces MATLAB Main.m without the GUI."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
-from .depth import interpolate_depth
+from .cleanup_boundary_quads import boundary_points, count_lost_points
+from .create_quad_domain import create_quad_domain
 from .pipeline import InteriorTriangleError, run_pipeline
 from .share_hint import maybe_log_share_hint
 from .quality_report import compute_quality_stats, format_quality_report
@@ -96,40 +97,61 @@ def _boundary_loss_warning(mesh: CHILmesh) -> str | None:
     )
 
 
+def _boundary_report(mesh: CHILmesh, out: CHILmesh, polygon, preserve: bool) -> str:
+    """One line: how many boundary vertices of the input the output lacks."""
+    before = boundary_points(create_quad_domain(mesh, polygon=polygon))
+    n = len(before)
+    lost = count_lost_points(out, before)
+    where = "input" if polygon is None else "selected part"
+    if not lost:
+        return f"boundary: all {n} boundary vertices of the {where} are kept"
+    hint = "" if preserve else "; --preserve-boundary keeps them all"
+    return f"boundary: {lost} of the {n} boundary vertices of the {where} are lost{hint}"
+
+
 def main(argv=None) -> int:
     """Entry point. Returns CLI exit code (0 on success)."""
     parser = argparse.ArgumentParser(
         prog="quadmesh",
-        description="Convert tri mesh to quad mesh (fort.14 in/out).",
+        description="Convert a triangle mesh into a quad mesh (fort.14 files).",
     )
     parser.add_argument("input", type=Path, nargs="?", default=None,
                          help="Input fort.14 path.")
     parser.add_argument("--from-registry", metavar="NAME", default=None,
                          help="Fetch mesh NAME from the Valence registry "
-                              "instead of reading a file (needs VALENCE_TOKEN; "
-                              "VALENCE_API_URL optionally overrides the API).")
+                              "instead of reading a file. Needs the environment "
+                              "variable VALENCE_TOKEN. VALENCE_API_URL sets another "
+                              "API address.")
     parser.add_argument("-o", "--output", type=Path, required=True,
                          help="Output fort.14 path.")
     parser.add_argument("--polygon", type=Path, default=None,
-                         help="Optional polygon CSV mask (X,Y per row).")
+                         help="CSV file with one X,Y point per row. The output holds "
+                              "only the part made from triangles with a vertex "
+                              "inside the polygon.")
     parser.add_argument("--no-post-process", action="store_true",
-                         help="Skip doublet/QVM/cleanup/smooth post-process.")
+                         help="Skip doublet collapse, vertex merge, boundary cleanup "
+                              "and smoothing.")
     parser.add_argument("--no-remove-edges", action="store_true",
-                         help="Don't collapse boundary edges/quads.")
+                         help="Do not collapse quads at the boundary.")
     parser.add_argument("--n-smooth-iter", type=_count, default=3,
-                         help="FEM smooth passes after post-process (default 3).")
+                         help="0 skips smoothing and the last repair of poor corners. "
+                              "The smoother needs one pass, so every other value "
+                              "gives the same mesh (default 3).")
     parser.add_argument("--max-outer-iter", type=_count, default=5,
-                         help="Outer post-process loop cap (default 5).")
+                         help="Most rounds of collapse, merge and boundary cleanup "
+                              "(default 5).")
     parser.add_argument("--max-inner-iter", type=_count, default=5,
-                         help="Inner doublet+QVM loop cap (default 5).")
+                         help="Most repeats of collapse and merge in one round "
+                              "(default 5).")
     parser.add_argument("--refuse-boundary-merge", action="store_true",
-                        help="#98 option A: emit 2-3-boundary-edge leftover tris "
-                             "as boundary triangles instead of degenerate quads "
-                             "(mixed tri/quad output).")
-    parser.add_argument("--preserve-boundary", action="store_true",
-                        help="Keep every input boundary vertex: skip cleanup "
-                             "collapses and shifts that would delete or move one "
-                             "(default: MATLAB-faithful, may drop them).")
+                        help="Leave a leftover triangle with two or three boundary "
+                             "edges as a triangle (mixed output).")
+    parser.add_argument("--preserve-boundary", action=argparse.BooleanOptionalAction,
+                        default=False,
+                        help="Keep every boundary vertex of the input, so that the "
+                             "coast does not change. This takes about two to five "
+                             "times as long. The default works like MATLAB and may "
+                             "delete boundary vertices; the command prints how many.")
     args = parser.parse_args(argv)
 
     if (args.input is None) == (args.from_registry is None):
@@ -199,12 +221,9 @@ def main(argv=None) -> int:
             raise  # not about the input: keep the traceback
         return fail(f"conversion failed: {exc}", 1)
 
-    out.points[:, 2] = interpolate_depth(
-        mesh.points, mesh.connectivity_list, out.points
-    )
-
     stats = compute_quality_stats(out)
     print(f"output: {out.n_elems} elems, {out.n_verts} verts")
+    print(_boundary_report(mesh, out, polygon, args.preserve_boundary))
     print(format_quality_report(stats))
     try:
         _write_output(out, args.output)

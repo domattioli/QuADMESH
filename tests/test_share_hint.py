@@ -20,7 +20,7 @@ def test_hint_emitted_once(capsys):
     maybe_log_share_hint()
     maybe_log_share_hint()
     err = capsys.readouterr().err
-    assert err.count("valence-intake") == 1
+    assert err.count("docs/share-your-mesh.md") == 1
 
 
 def test_hint_suppressed_by_env(capsys, monkeypatch):
@@ -46,5 +46,5 @@ def test_cli_main_emits_hint_on_stderr(capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "format_quality_report", lambda s: "report")
     assert cli.main([str(src), "-o", str(tmp_path / "out.14")]) == 0
     cap = capsys.readouterr()
-    assert "valence-intake" in cap.err
-    assert "valence-intake" not in cap.out
+    assert "docs/share-your-mesh.md" in cap.err
+    assert "docs/share-your-mesh.md" not in cap.out

@@ -17,9 +17,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import numpy as np
-from chilmesh import CHILmesh, element_quality
+from chilmesh import CHILmesh, backend_info, element_quality
 
 from quadmesh.create_quad_domain import create_quad_domain
+from quadmesh.pipeline import interior_triangle_rows
 from quadmesh.post_process import post_process_routine
 from quadmesh.tri2quad import tri2quad_routine
 
@@ -170,6 +171,8 @@ def bench_quadmesh_plus(
 
     # Element composition
     n_quads_out, n_tris_out, pct_quads_out = element_composition(result.connectivity_list)
+    # Interior triangles break the zero-interior-triangle rule; boundary ones do not.
+    n_interior_tris_out = len(interior_triangle_rows(result))
 
     # Wall-clock summary
     t_total = t_load + t_create_domain + t_tri2quad + t_post_process
@@ -238,6 +241,9 @@ def bench_quadmesh_plus(
     report = {
         "mesh": str(mesh_path),
         "mesh_stem": mesh_stem,
+        # The layer peel is much slower on the pure-Python backend.
+        "chilmesh_backend": backend_info()["selected"],
+        "n_layers_in": int(input_mesh.n_layers),
         "n_nodes_in": int(n_nodes_in),
         "n_nodes_out": int(n_nodes_out),
         "n_elems_in": int(n_elems_in),
@@ -245,6 +251,7 @@ def bench_quadmesh_plus(
         "n_elems_out": int(n_elems_out),
         "n_quads_out": int(n_quads_out),
         "n_tris_out": int(n_tris_out),
+        "n_interior_tris_out": int(n_interior_tris_out),
         "pct_quads_out": float(pct_quads_out),
         "phase_times": phase_times,
         "total_s": float(t_total),
@@ -264,6 +271,7 @@ def bench_quadmesh_plus(
     with open(md_path, "w") as f:
         f.write(f"# Benchmark Report: {mesh_stem}\n\n")
         f.write(f"**Mesh:** {mesh_path}\n")
+        f.write(f"**CHILmesh backend:** {report['chilmesh_backend']}\n")
         f.write(f"**Date:** {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n")
 
         f.write("## Phase Timing\n\n")
@@ -300,7 +308,9 @@ def bench_quadmesh_plus(
         f.write("## Element Composition\n\n")
         f.write(f"- **Input:** {n_elems_in} tris\n")
         f.write(f"- **After tri2quad:** {n_elems_after_tri2quad} mixed elements\n")
-        f.write(f"- **Output:** {n_quads_out} quads + {n_tris_out} tris ({pct_quads_out:.1f}% quads)\n\n")
+        f.write(f"- **Output:** {n_quads_out} quads + {n_tris_out} tris ({pct_quads_out:.1f}% quads)\n")
+        f.write(f"- **Residual triangles:** {n_interior_tris_out} interior, "
+                f"{n_tris_out - n_interior_tris_out} boundary\n\n")
 
         if subphase_times:
             f.write("## Sub-phase Times (cProfile, if run with --profile)\n\n")
@@ -381,6 +391,9 @@ def main():
     print(f"Mesh: {report['mesh_stem']}", flush=True)
     print(f"Nodes: {report['n_nodes_in']} → {report['n_nodes_out']}", flush=True)
     print(f"Elements: {report['n_elems_in']} → {report['n_elems_out']} ({report['pct_quads_out']:.1f}% quads)", flush=True)
+    print(f"Residual triangles: {report['n_interior_tris_out']} interior, "
+          f"{report['n_tris_out'] - report['n_interior_tris_out']} boundary", flush=True)
+    print(f"CHILmesh backend: {report['chilmesh_backend']}, input layers: {report['n_layers_in']}", flush=True)
     print(f"\nPhase Timing:", flush=True)
     for phase, t_s in report["phase_times"].items():
         pct = 100.0 * t_s / report["total_s"] if report["total_s"] > 0 else 0.0

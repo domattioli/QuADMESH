@@ -1,12 +1,9 @@
 """Doublet collapse. Port of MATLAB DoubletCollapse.m.
 
-Removes interior valence-2 doublets. Two quads share three vertices around
-an interior vertex of valence 2; the two quads merge into one and that vertex
-is removed. Other concave quads are left unchanged. The MATLAB header says it
-collapses all concave quads; its code targets interior valence-2 vertices only.
-
-In MATLAB the test was: ``interior valence-2 vertex, both elems quads``.
-Output: collapsed mesh; the consumed vert ID added to ``removed_vert_ids``.
+A doublet is an interior vertex of valence 2 between two quads, which then share
+three vertices. The two quads become one and the vertex is removed. Other concave
+quads stay as they are. The MATLAB header says that it collapses all concave
+quads, but its code has the same limit.
 """
 
 from __future__ import annotations
@@ -18,6 +15,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from ._rows import is_quad_row, row_vertices
+from .cleanup_boundary_quads import _protected_mask
 from .remove_unused import remove_unused_vertices
 
 _is_quad_row = is_quad_row  # name imported by post_process
@@ -31,9 +29,9 @@ def fuse_doublet(row_a, row_b, v: int) -> Optional[list[int]]:
     ``v`` and its two neighbours.
 
     The joined quad is the union of the pair, wherever ``v`` lies, so it needs
-    no quality guard. It can have a reflex corner (19 of 461 doublets on the
-    test corpus), but the two angles at ``v`` add up to 360 degrees, so the pair
-    it replaces always held a corner of at least 180 degrees. It is inverted or
+    no quality guard. It can have a reflex corner, but the two angles at ``v``
+    add up to 360 degrees, so the pair it replaces always held a corner of at
+    least 180 degrees. It is inverted or
     self-crossing only if one of the pair already was. The number of bad
     elements therefore never grows, and a reflex corner, unlike a doublet, can
     be repaired by moving vertices.
@@ -46,17 +44,21 @@ def fuse_doublet(row_a, row_b, v: int) -> Optional[list[int]]:
     return [other if w == v else w for w in a]
 
 
-def doublet_collapse(mesh: CHILmesh) -> CHILmesh:
-    """Collapse every valence-2 interior vert whose two adjacent elems are quads.
+def doublet_collapse(
+    mesh: CHILmesh, compute_layers: bool = True, protected_points=None
+) -> CHILmesh:
+    """Remove every interior vertex of valence 2 between two quads.
 
-    Returns a new CHILmesh with affected pairs merged into single quads, and
-    unreferenced verts pruned. Returns ``mesh`` itself when there is no doublet.
+    Returns a new mesh without the unused vertices, or ``mesh`` itself when there is
+    no doublet. ``compute_layers=False`` skips the layer peel of the new mesh. A
+    doublet whose vertex lies at one of the ``(n, 2)`` ``protected_points`` stays.
     """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh  # No quads, nothing to do.
 
     bdy_verts = set(int(v) for v in mesh.boundary_node_indices())
-    int_verts = [v for v in range(mesh.n_verts) if v not in bdy_verts]
+    pinned = _protected_mask(mesh, protected_points)
+    int_verts = [v for v in range(mesh.n_verts) if v not in bdy_verts and not pinned[v]]
 
     n_elems = mesh.n_elems
     consumed = np.zeros(n_elems, dtype=bool)
@@ -82,5 +84,8 @@ def doublet_collapse(mesh: CHILmesh) -> CHILmesh:
 
     keep_mask = ~consumed
     new_rows = new_rows[keep_mask]
-    out = CHILmesh(new_rows, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None))
-    return remove_unused_vertices(out)
+    # A collapse always strands a vertex, so remove_unused_vertices rebuilds
+    # ``out``: it needs no layers, adjacency or KD-trees of its own (#137).
+    out = CHILmesh(new_rows, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None),
+                   compute_layers=False, build_spatial_indices=False)
+    return remove_unused_vertices(out, compute_layers=compute_layers)

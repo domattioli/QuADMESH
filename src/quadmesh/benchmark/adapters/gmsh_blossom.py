@@ -6,12 +6,10 @@ module runs the ``gmsh`` executable as a subprocess, never imports its Python
 bindings, and redistributes nothing from Gmsh. Set ``QUADMESH_GMSH`` to a
 specific executable to override the PATH lookup.
 
-NOT VERIFIED: no Gmsh binary was available when this was written. The ``.geo``
-script below follows research.md R2 and was never run. ``RecombineMesh`` on a
-merged discrete mesh may need ``CreateGeometry;`` or ``Mesh.RecombineAll = 1``
-depending on the Gmsh version, and the batch flag (``-``) is also unchecked.
-Verify on a machine with Gmsh installed (spec 058 tasks T019, T021) and record
-the working script here.
+NOT VERIFIED: the ``.geo`` script below was never run with Gmsh.
+``RecombineMesh`` on a merged discrete mesh may need ``CreateGeometry;`` or
+``Mesh.RecombineAll = 1`` depending on the Gmsh version, and the batch flag
+(``-``) is also unchecked.
 """
 from __future__ import annotations
 

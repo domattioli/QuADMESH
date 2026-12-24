@@ -42,6 +42,10 @@ from quadmesh import compute_quality_stats, post_process, tri2quad
 # by vertex splits, which leave more leftovers in the outer layers. Mean
 # quality 0.7945 (pin 0.801 kept, inside QUALITY_TOL). Test_Case_1 not
 # re-measured (no Valence token in this session).
+#
+# MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16):
+# Block_O n_elems_out 3095 -> 2657 (3173 just before), mean quality 0.7853 -> 0.7896
+# (pin 0.801 kept, inside QUALITY_TOL). Test_Case_1 not re-measured (no Valence token).
 EXPECTED = {
     "Test_Case_1.14": {
         "n_elems_in": 2417,
@@ -51,7 +55,7 @@ EXPECTED = {
     },
     "Block_O.14": {
         "n_elems_in": 5214,
-        "n_elems_out": 3095,
+        "n_elems_out": 2657,
         "quad_frac": 1.000,
         "mean_quality": 0.801,
     },
