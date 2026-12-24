@@ -27,7 +27,9 @@ repaired mesh covers the same area as the cluster ring it replaces and
 gains no inverted element, no interior triangle and no concave quad. Every
 change is checked with ``quadmesh.validation`` against the elements around it
 and kept only if it leaves fewer violations and more of no category. A
-repaired mesh may therefore still hold defects; the validator reports them.
+cluster is remeshed only if the new elements cover all that the old ones
+covered, because the validator cannot see a piece that is gone. A repaired
+mesh may therefore still hold defects; the validator reports them.
 Second copies of an element are dropped before all else. That can bring a
 hanging node to light that the copy hid from the validator. Two different
 simple rings on the same four vertices are not copies: the one that fits the

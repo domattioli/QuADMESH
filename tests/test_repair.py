@@ -199,6 +199,67 @@ def test_repair_of_a_broken_mesh_adds_no_violation_and_moves_nothing(seed):
     assert np.array_equal(again, conn)
 
 
+def _with_extra_row(points, rows, kind, rng) -> np.ndarray:
+    """The table with one more element that lies on top of others."""
+    rings = [list(dict.fromkeys(row)) for row in rows.tolist()]
+    if kind == "half of a quad":
+        quads = [r for r in rings if len(r) == 4]
+        if not quads:
+            return rows
+        new = np.roll(quads[rng.integers(len(quads))], rng.integers(4))[:3][::rng.choice([1, -1])]
+    else:
+        pairs = [(r, q) for r in rings for q in rings if r < q and len({*r} & {*q}) == 2]
+        r, q = pairs[rng.integers(len(pairs))]
+        new = rng.permutation(sorted({*r, *q}))[:4 if kind == "quad over two" else 3]
+        out = points[new, :2] - points[new, :2].mean(axis=0)
+        new = new[np.argsort(np.arctan2(out[:, 1], out[:, 0]))]
+    return np.insert(rows, rng.integers(len(rows) + 1), [*new, new[0]][:4], axis=0)
+
+
+def _is_covered(where, points, rows) -> np.ndarray:
+    """Which of the places lie inside an element. A crossing quad covers two
+    triangles, as in the even-odd rule."""
+    out = np.zeros(len(where), dtype=bool)
+    x, y = where.T
+    for el in ref.elements(rows):
+        inside = np.zeros(len(where), dtype=bool)
+        for (ax, ay), (bx, by) in ((points[a, :2], points[b, :2]) for a, b in ref.ring(el)):
+            if ay != by:
+                inside ^= ((ay > y) != (by > y)) & (x < ax + (y - ay) / (by - ay) * (bx - ax))
+        out |= inside
+    return out
+
+
+@pytest.mark.parametrize("seed", [*range(12), 60, 123, 136])
+@pytest.mark.parametrize(
+    "damage", ["half of a quad", "triangle over two", "quad over two", "faults", "mixed"])
+def test_repair_uncovers_no_place(damage, seed):
+    """What an element covered stays covered. A defect that is left can be
+    seen in the report; a piece that is gone cannot."""
+    rng = np.random.default_rng(seed)
+    points, valid = _mixed_mesh(seed)
+    rows, kinds = valid, ["half of a quad", "triangle over two", "quad over two"]
+    for _ in range(1 + seed % 3):
+        if damage == "faults" or damage == "mixed" and rng.random() < 0.5:
+            points, rows = _break(points, rows, rng)
+        else:
+            rows = _with_extra_row(
+                points, rows, damage if damage in kinds else rng.choice(kinds), rng)
+    where = points.min(axis=0) + rng.random((4000, 2)) * np.ptp(points, axis=0)
+    out, pts = repair_mesh(rows, _with_depth(points))
+    assert not (_is_covered(where, points, rows) & ~_is_covered(where, pts, out)).any()
+    if damage in kinds:
+        assert {v for e in _boundary_edges(valid) for v in e} <= set(out.ravel().tolist())
+    assert np.array_equal(repair_mesh(out, pts)[0], out)
+
+
+def test_wrong_ring_beside_its_neighbor_costs_no_corner():
+    """The outline of the two elements that overlap leaves vertex 2 out."""
+    points = _with_depth([(0, 0), (4, 0), (2, 4), (2, 1)])
+    out, _ = repair_mesh(np.array([[0, 1, 2, 3], [1, 2, 3, 1]]), points)
+    assert set(out.ravel().tolist()) == {0, 1, 2, 3}
+
+
 @pytest.mark.parametrize("order", [(0, 2, 1, 3), (0, 1, 3, 2)])
 @pytest.mark.parametrize("element", [0, 1, 5])
 def test_quad_with_scrambled_vertices_gets_its_edges_back(element, order):
