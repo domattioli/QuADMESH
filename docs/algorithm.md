@@ -121,7 +121,7 @@ With `preserve_boundary=True`, `run_pipeline` makes the re-cut after the pass of
 | Quads that are not convex | 0 | 0 |
 | Run time | 1 | about 2.3 |
 
-Sums over 30 meshes of the Valence registry with 152,791 triangles. Take the default for speed or to compare with the MATLAB code, and `preserve_boundary=True` when the coast must stay exact or the quads should be fewer and more regular.
+Sums over 30 meshes of the Valence registry with 152,791 triangles. Quality is the sine of the worst corner of a quad (1 for a rectangle). Take the default for speed or to stay closest to the MATLAB code, and `preserve_boundary=True` when the coast must stay exact or the quads should be fewer and more regular.
 
 With `preserve_boundary=True` every original boundary vertex stays; section 4.1 tells how. With `polygon` the outline of the selected part stays, its cut line included. By default the boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes that loses 4 (`Block_O`), 17 (`annulus_200pts`), 28 (`donut_domain`) and 0 (`structuredMesh1`) of them. `post_process_routine` alone works like MATLAB unless it gets `preserve_boundary=True`.
 

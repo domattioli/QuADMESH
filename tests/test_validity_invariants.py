@@ -48,9 +48,10 @@ EXACT = {
     "raw, no edge removal": Mode(lambda m: tri2quad(m, can_remove_edges=False)),
     "raw, refuse boundary merge": Mode(lambda m: tri2quad(m, refuse_boundary_merge=True)),
     "raw, valence-4 fan": Mode(lambda m: tri2quad(m, fan_valence4=True)),
-    "pipeline": Mode(run_pipeline),
-    "pipeline, fan": Mode(lambda m: run_pipeline(m, fan_valence4=True)),
-    "pipeline, refuse boundary merge": Mode(lambda m: run_pipeline(m, refuse_boundary_merge=True)),
+    "pipeline": Mode(lambda m: run_pipeline(m, preserve_boundary=True)),
+    "pipeline, fan": Mode(lambda m: run_pipeline(m, preserve_boundary=True, fan_valence4=True)),
+    "pipeline, refuse boundary merge": Mode(
+        lambda m: run_pipeline(m, preserve_boundary=True, refuse_boundary_merge=True)),
 }
 #: With ``preserve_boundary=False`` the cleanup collapses flat boundary quads, so it may drop boundary
 #: vertices and, on a curved coast, shave the area between them.
@@ -281,7 +282,8 @@ def test_every_vertex_on_the_cut_line_stays(options):
     """The cut line is boundary of the part but not of the whole mesh, so the
     cleanup did not know its vertices and deleted one of them here."""
     share = (0.4, 0.8)
-    mode = Mode(lambda m: run_pipeline(m, polygon=_lower_left(m.points[:, :2], share), **options))
+    mode = Mode(lambda m: run_pipeline(m, polygon=_lower_left(m.points[:, :2], share),
+                                       preserve_boundary=True, **options))
     assert judge(synthetic(0), mode, _selected(synthetic(0), share)) == {}
 
 

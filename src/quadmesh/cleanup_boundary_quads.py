@@ -233,15 +233,20 @@ def _tolerance(mesh: CHILmesh) -> float:
     return 1e-9 * span + 4.0 * np.finfo(float).eps * float(np.abs(pts).max())
 
 
-def points_on_boundary(mesh: CHILmesh, points) -> np.ndarray:
-    """Which of the ``(n, 2)`` ``points`` have a boundary vertex of ``mesh``.
+def count_lost_points(mesh: CHILmesh, points) -> int:
+    """How many of the ``(n, 2)`` ``points`` have no boundary vertex of ``mesh``.
 
-    Same tolerance as ``vertices_at``.
+    Counted per place: on a wall without thickness each side has its own vertex, so
+    two points there need two vertices. Same tolerance as ``vertices_at``.
     """
     from scipy.spatial import cKDTree
 
     wanted = np.atleast_2d(np.asarray(points, dtype=float))[:, :2]
-    return cKDTree(boundary_points(mesh)).query(wanted)[0] <= _tolerance(mesh)
+    size = _tolerance(mesh)
+    here = cKDTree(wanted).query_ball_point(wanted, size, return_length=True)
+    there = cKDTree(boundary_points(mesh)).query_ball_point(wanted, size, return_length=True)
+    # Each of the ``here`` points of a place carries an equal share of its loss.
+    return round(float(np.maximum(0, 1 - there / here).sum()))
 
 
 def _protected_mask(mesh: CHILmesh, protected_points) -> np.ndarray:

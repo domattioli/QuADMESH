@@ -97,7 +97,7 @@ def measure(P0, T0, out, again=None) -> dict:
         "not_convex": s["noncvx"],
         "double_edges": s["dbl"],
         "hanging_vertices": max(0, s["hang"] - hanging_before),
-        "boundary_vertices_lost": int(np.sum(there < here)),
+        "boundary_vertices_lost": round(float(np.maximum(0, 1 - there / here).sum())),
         "boundary_loops_changed": abs(after - before),
         "area_error": abs(s["dA"]),
         "runs_differ": int(again is not None and digest(out) != digest(again)),
