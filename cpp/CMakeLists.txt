@@ -53,7 +53,8 @@ set(QUADMESH_GT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../.scratch/cpp-port/ground_trut
 set(QUADMESH_ROUNDTRIP_DIR ${CMAKE_CURRENT_BINARY_DIR}/roundtrip)
 target_compile_definitions(quadmesh_tests PRIVATE
   QUADMESH_GT_DIR_DEFAULT="${QUADMESH_GT_DIR}"
-  QUADMESH_ROUNDTRIP_DIR_DEFAULT="${QUADMESH_ROUNDTRIP_DIR}")
+  QUADMESH_ROUNDTRIP_DIR_DEFAULT="${QUADMESH_ROUNDTRIP_DIR}"
+  QUADMESH_ORACLE_CASES="${CMAKE_CURRENT_SOURCE_DIR}/../tests/python_oracle/cases")
 
 # Developer tools under tools/. The diff core (diff_lib.cpp) is a small static
 # library shared by diff_tool and the tests; tools are never part of the
