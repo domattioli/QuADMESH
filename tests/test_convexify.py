@@ -227,7 +227,8 @@ def _digest(table, kind: str) -> str:
 @lru_cache(maxsize=None)
 def _sweep_and_reference(name: str, path: str):
     """The output with ``convex_quads=False`` and its entry in ``raw_sweep.json``,
-    which was written by the code of commit ab19e4e, before the re-cut existed.
+    which was written by the code of commit ab19e4e, before the re-cut existed
+    (the depths of donut_domain are newer, see their test).
     The C++ port and stored results are compared with that output."""
     sweep = _outputs(name)[1] if path == "default" else tri2quad(
         _load(name), convex_quads=False, fan_valence4=True)
@@ -245,9 +246,13 @@ def test_switched_off_output_is_the_old_output_bit_for_bit(name, path):
 
 @pytest.mark.parametrize("path", ["default", "fan"])
 @pytest.mark.parametrize("name", MESHES)
-def test_switched_off_depth_is_the_old_depth_bit_for_bit(name, path):
+def test_switched_off_depth_is_the_pinned_depth_bit_for_bit(name, path):
     """Apart from x and y, because the depth of inserted vertices is a choice of
     its own."""
+    # Pinned again for donut_domain, the only mesh here with a bed (depth 5 at
+    # every node): inserted vertices had depth 0 and now have the depth of the
+    # input surface, 5. Default fa58c89a90c2.. became 202a8911a53d.., fan
+    # 97ffe46596ed.. became 4d2783328a83... x, y and connectivity did not change.
     sweep, want = _sweep_and_reference(name, path)
     assert _digest(sweep.points[:, 2], "<f8") == want["z"]
 

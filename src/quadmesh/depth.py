@@ -1,38 +1,67 @@
-"""Carry node depths (z) from the input triangles to the converted mesh."""
+"""Carry node depths (z) from an input mesh to the mesh made from it.
+
+The conversion adds nodes with z = 0 and the smoother moves nodes without
+changing z, so the z column of a converted mesh does not describe the bed of
+the input. ``carry_depth`` reads it back. It is called where ``tri2quad``,
+``post_process_routine`` and ``run_pipeline`` return their mesh.
+"""
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.spatial import cKDTree
 
-_NEAREST = 24  # triangles tried per node before a search over all of them
+if TYPE_CHECKING:  # pragma: no cover
+    from chilmesh import CHILmesh
 
 
-def _clamped_barycentric(
-    xy: np.ndarray, corners: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Barycentric weights of points in triangles, clamped into the triangle.
+def carry_depth(source: "CHILmesh", out: "CHILmesh") -> "CHILmesh":
+    """Give every node of ``out`` the depth of the bed that ``source`` describes.
+
+    Only the z column changes. ``source`` and its arrays stay as they are,
+    also when ``out`` shares an array with it. A source without depth (z = 0
+    everywhere) describes no bed, and ``out`` is returned untouched.
 
     Args:
-        xy: (..., 2) points.
-        corners: (..., 3, 2) triangle corners, same leading shape as ``xy``.
+        source: Mesh that was converted or smoothed. A quad counts as two
+            triangles, cut at its widest corner.
+        out: Mesh that covers the same domain.
 
     Returns:
-        ``(weights, miss)``: (..., 3) weights that are 0 or more and sum to 1,
-        and the distance from each point to the position these weights give
-        (0 when the point is inside; infinite for a triangle without area).
+        ``out``.
     """
-    e1 = corners[..., 1, :] - corners[..., 0, :]
-    e2 = corners[..., 2, :] - corners[..., 0, :]
-    r = xy - corners[..., 0, :]
-    det = e1[..., 0] * e2[..., 1] - e1[..., 1] * e2[..., 0]
-    safe = np.where(det == 0, 1.0, det)
-    w1 = (r[..., 0] * e2[..., 1] - r[..., 1] * e2[..., 0]) / safe
-    w2 = (e1[..., 0] * r[..., 1] - e1[..., 1] * r[..., 0]) / safe
-    w = np.clip(np.stack([1.0 - w1 - w2, w1, w2], axis=-1), 0.0, None)
-    w /= w.sum(axis=-1, keepdims=True)
-    miss = np.linalg.norm((w[..., None] * corners).sum(axis=-2) - xy, axis=-1)
-    return w, np.where(det == 0, np.inf, miss)
+    bed = np.asarray(source.points, dtype=float)
+    if out is source or bed.shape[1] < 3 or not bed[:, 2].any():
+        return out
+    points = np.array(out.points, dtype=float)
+    triangles = _as_triangles(np.asarray(source.connectivity_list, dtype=int), bed)
+    points[:, 2] = interpolate_depth(bed, triangles, points)
+    out.points = points
+    return out
+
+
+def _as_triangles(rows: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """(k, 3) triangles that cover the triangles and quads in ``rows``."""
+    if rows.shape[1] == 3:
+        return rows
+    fourth = rows[:, 3]
+    is_quad = (fourth >= 0) & (fourth[:, None] != rows[:, :3]).all(axis=1)
+    quads = rows[is_quad]
+    xy = points[quads, :2]
+    ahead, behind = np.roll(xy, -1, axis=1) - xy, np.roll(xy, 1, axis=1) - xy
+    # The angle from the next to the previous side; clockwise quads count backwards.
+    angle = np.arctan2(_cross(ahead, behind), (ahead * behind).sum(axis=2))
+    area = _cross(xy[:, 2] - xy[:, 0], xy[:, 3] - xy[:, 1])
+    angle = np.where(area[:, None] < 0, -angle, angle) % (2 * np.pi)
+    first = angle.argmax(axis=1)
+    ring = np.take_along_axis(quads, (first[:, None] + np.arange(4)) % 4, axis=1)
+    return np.vstack([rows[~is_quad, :3], ring[:, [0, 1, 2]], ring[:, [0, 2, 3]]])
+
+
+def _cross(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    return u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0]
 
 
 def interpolate_depth(
@@ -40,43 +69,101 @@ def interpolate_depth(
 ) -> np.ndarray:
     """Depth of the input surface at each output node.
 
-    The conversion adds nodes with z = 0 and the smoother moves nodes without
-    changing z, so the z column of a converted mesh does not describe the
-    input bathymetry. This reads it back from the input: a node that sits on
-    an input node gets that node's exact depth, every other node gets the
-    linear interpolation in the triangle that holds it, or in the closest one
-    when rounding puts it just outside.
+    A node that sits on an input node gets that node's exact depth. Every
+    other node gets the linear interpolation in the triangle that holds it. A
+    node outside all triangles gets the depth at the closest point of the
+    outline.
 
     Args:
         points: (n, 3) input nodes with depth in column 2.
         triangles: (m, 3) node IDs; further columns are ignored.
-        xy: (k, 2+) output nodes.
+        xy: (k, 2+) output nodes. A third column with the present depth
+            matters only where several input nodes share one position: a node
+            that already has the depth of one of them keeps it.
 
     Returns:
         (k,) depths.
     """
     points = np.asarray(points, dtype=float)
-    xy = np.asarray(xy, dtype=float)[:, :2]
+    nodes = np.asarray(xy, dtype=float)
+    xy = nodes[:, :2]
     tris = np.asarray(triangles, dtype=int)[:, :3]
-    size = float(np.linalg.norm(np.ptp(points[:, :2], axis=0)))
+    used = np.unique(tris)
+    size = float(np.linalg.norm(np.ptp(points[used, :2], axis=0)))
 
-    gap, nearest = cKDTree(points[:, :2]).query(xy)
-    depth = points[nearest, 2].copy()
+    tree = cKDTree(points[used, :2])
+    gap, nearest = tree.query(xy)
+    depth = points[used[nearest], 2]
+    if nodes.shape[1] > 2:
+        for k in np.flatnonzero((gap == 0) & (nodes[:, 2] != depth)).tolist():
+            if nodes[k, 2] in points[used[tree.query_ball_point(xy[k], 0.0)], 2]:
+                depth[k] = nodes[k, 2]
+
     todo = np.flatnonzero(gap > 1e-12 * size)
-    if todo.size == 0:
-        return depth
-
-    corners = points[tris][:, :, :2]
-    k = min(_NEAREST, len(tris))
-    _, near = cKDTree(corners.mean(axis=1)).query(xy[todo], k=k)
-    near = near.reshape(todo.size, k)
-    weights, miss = _clamped_barycentric(xy[todo][:, None, :], corners[near])
-    pick = miss.argmin(axis=1)
-    rows = np.arange(todo.size)
-    tri, best = near[rows, pick], weights[rows, pick]
-    for i in np.flatnonzero(miss[rows, pick] > 1e-9 * size):
-        w_all, miss_all = _clamped_barycentric(xy[todo[i]], corners)
-        tri[i] = int(miss_all.argmin())
-        best[i] = w_all[tri[i]]
-    depth[todo] = (best * points[tris[tri], 2]).sum(axis=1)
+    if todo.size:
+        depth[todo], found = _depth_inside(points, tris, xy[todo])
+        outside = todo[~found]
+        if outside.size:
+            depth[outside] = _depth_on_outline(points, tris, xy[outside])
     return depth
+
+
+def _depth_inside(
+    points: np.ndarray, tris: np.ndarray, xy: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Linear interpolation in the triangle that holds each position.
+
+    Returns:
+        ``(depth, found)``; ``found`` is False for a position in no triangle.
+    """
+    corners = points[tris, :2]
+    low, high = corners.min(axis=1), corners.max(axis=1)
+    reach = 0.5 * (high - low).max(axis=1) * (1.0 + 1e-9)
+    # A triangle holds only positions inside its bounding box.
+    hits = cKDTree(xy).query_ball_point(0.5 * (low + high), reach, p=np.inf)
+    t = np.repeat(np.arange(len(tris)), [len(h) for h in hits])
+    k = np.concatenate([np.asarray(h, dtype=int) for h in hits])
+
+    a, b, c = corners[t].transpose(1, 0, 2)
+    whole = _cross(b - a, c - a)
+    flat = whole == 0
+    whole = np.where(flat, 1.0, whole)
+    weights = np.column_stack([_cross(b - xy[k], c - xy[k]),
+                               _cross(c - xy[k], a - xy[k]),
+                               _cross(a - xy[k], b - xy[k])]) / whole[:, None]
+    inside = np.where(flat, -np.inf, weights.min(axis=1))
+    order = np.lexsort((t, -inside, k))  # best triangle of each position first
+    k, first = np.unique(k[order], return_index=True)
+    best = order[first]
+
+    depth, found = np.zeros(len(xy)), np.zeros(len(xy), dtype=bool)
+    ok = inside[best] >= -1e-9  # rounding on a common edge of two triangles
+    k, best = k[ok], best[ok]
+    z = points[tris[t[best]], 2]
+    # Rounding must not lead out of the range of the corners.
+    depth[k] = np.clip((weights[best] * z).sum(axis=1), z.min(axis=1), z.max(axis=1))
+    found[k] = True
+    return depth, found
+
+
+def _depth_on_outline(
+    points: np.ndarray, tris: np.ndarray, xy: np.ndarray, chunk: int = 256
+) -> np.ndarray:
+    """Depth at the point of the outline that is closest to each position.
+
+    The outline consists of the edges that belong to one triangle only.
+    """
+    sides = np.sort(tris[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    sides, uses = np.unique(sides, axis=0, return_counts=True)
+    sides = sides[(uses == 1) & (sides[:, 0] != sides[:, 1])]
+    start, z = points[sides[:, 0], :2], points[sides, 2]
+    along = points[sides[:, 1], :2] - start
+    length2 = np.maximum((along**2).sum(axis=1), np.finfo(float).tiny)
+    out = np.empty(len(xy))
+    for low in range(0, len(xy), chunk):
+        r = xy[low:low + chunk, None] - start
+        f = np.clip((r * along).sum(axis=2) / length2, 0.0, 1.0)
+        best = ((r - f[..., None] * along) ** 2).sum(axis=2).argmin(axis=1)
+        f = f[np.arange(len(best)), best]
+        out[low:low + chunk] = (1.0 - f) * z[best, 0] + f * z[best, 1]
+    return out
