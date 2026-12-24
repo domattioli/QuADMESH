@@ -15,7 +15,7 @@ import pytest
 from chilmesh import CHILmesh
 from chilmesh.layer_paths import paths_on_outer_vertices
 
-from quadmesh import _tri_removal, fem_smoother, repair_chilmesh
+from quadmesh import _match_quadmesh_plus, _tri_removal, fem_smoother, repair_chilmesh
 from quadmesh.cleanup_boundary_quads import cleanup_boundary_quads
 from quadmesh.doublet_collapse import doublet_collapse
 from quadmesh.pipeline import run_pipeline
@@ -264,6 +264,42 @@ def test_vertex_splits_do_not_read_the_whole_ring_each_time(monkeypatch):
     for kind in ("OE", "IE"):
         for li, rows in enumerate(ctx.layers[kind]):
             assert all(ctx.elem_layer[r] == (li, kind) for r in rows.tolist())
+
+
+def _match_whole_grid(domain, **kwargs):
+    ids = np.arange(domain.n_elems)
+    return _match_quadmesh_plus.match_layer_heuristic(
+        domain.connectivity_list, ids, ids[::2], ids[1::2], domain.points, **kwargs)[0]
+
+
+def test_matcher_does_not_copy_its_state_for_each_pair(monkeypatch):
+    """The ladder walk reads the set of matched triangles; it gets no copy of it."""
+    ladder, seen = _match_quadmesh_plus._t2_ladder, []
+
+    def spy(start, adj, consumed, flagged_pairs):
+        seen.append(consumed)
+        return ladder(start, adj, consumed, flagged_pairs)
+
+    monkeypatch.setattr(_match_quadmesh_plus, "_t2_ladder", spy)
+    assert len(_match_whole_grid(_tri_grid(20, 20))) > 300
+    assert len(seen) > 10
+    assert all(s is seen[0] for s in seen)
+
+
+@pytest.mark.parametrize("n", [10, 30])
+def test_fan_rules_look_only_at_the_neighbours_of_a_pair(monkeypatch, n):
+    """With every triangle under the fan rules, the partner lists built per
+    triangle do not grow with the size of the layer."""
+    partners, calls = _match_quadmesh_plus._eligible_neighbours, []
+
+    def spy(*args):
+        calls.append(args[0])
+        return partners(*args)
+
+    monkeypatch.setattr(_match_quadmesh_plus, "_eligible_neighbours", spy)
+    domain = _tri_grid(n, n)
+    assert _match_whole_grid(domain, fan_rows=set(range(domain.n_elems)))
+    assert len(calls) <= 12 * domain.n_elems
 
 
 def test_run_pipeline_returns_mesh_with_fresh_layers():
