@@ -209,6 +209,19 @@ def test_hanging_node_survives_the_rounding_of_fort14():
         assert got.get("HANGING_NODE", 0) == count
 
 
+@pytest.mark.parametrize("points", [
+    [(0, 0), (1, 0), (0.5, 1e-7)],
+    [(0, 0), (1, 0), (0.6, 1e-7), (0.4, 1e-7)],
+], ids=["triangle", "quad"])
+def test_vertex_of_a_flat_element_does_not_hang_on_its_own_long_side(points):
+    """The same vertex on the long side of another element does hang."""
+    row = [0, 1, 2, len(points) - 1 if len(points) == 4 else 0]
+    assert found(points, [row]) == {}
+    below = [(0, 0), (1, 0), (0.5, -1)]
+    apart = [row, [len(points) + k for k in (2, 1, 0, 2)]]
+    assert found(points + below, apart) == {"HANGING_NODE": len(points) - 2}
+
+
 def test_three_elements_on_one_edge():
     pts = [(0, 0), (1, 0), (0, 1), (0, -1), (1, -1), (1, 1)]
     assert found(pts, [[0, 1, 2, 0], [3, 1, 0, 3]]) == {}
@@ -247,6 +260,46 @@ def test_empty_table_and_unused_vertex_are_notes():
     assert report.ok and [n.category for n in report.notes] == ["EMPTY_MESH"]
     report = validate_mesh_elements(table([(0, 0), (1, 0), (0, 1), (5, 5)], [[0, 1, 2, 0]]))
     assert report.ok and [n.category for n in report.notes] == ["UNUSED_VERTEX"]
+
+
+def test_interior_triangles_can_be_allowed():
+    """Only the two rules about them are off, and no layers are computed."""
+    pts, rows = grid(3)
+    split = rows[:4] + rows[5:] + _halves("abca", *rows[4])
+    mesh = table(pts, split)
+    mesh.peel_layers = lambda: pytest.fail("layers are not needed")
+    assert validate_mesh_elements(mesh, forbid_interior_triangles=False).ok
+    assert found(pts, split) == {"INTERIOR_TRIANGLE_FORBIDDEN": 2}
+
+    deep = table(pts, split)
+    deep.layers = {"OE": [np.arange(8)], "IE": []}
+    assert validate_mesh_elements(deep).categories() == {
+        "INTERIOR_TRIANGLE_FORBIDDEN": 2, "INTERIOR_LAYER_TRIANGLE_FORBIDDEN": 2}
+    assert validate_mesh_elements(deep, forbid_interior_triangles=False).ok
+
+    broken = split + [split[-1], rows[0][::-1]]
+    kept = found(pts, broken)
+    del kept["INTERIOR_TRIANGLE_FORBIDDEN"]
+    assert found(pts, broken, forbid_interior_triangles=False) == kept
+    assert kept["DUPLICATE_ELEMENT"] == 2
+
+
+@pytest.mark.parametrize("bed", [
+    lambda x, y: 1e3 * x - 70 * y + 2,
+    lambda x, y: 50 * np.sin(3 * x) * np.cos(5 * y),
+], ids=["sloping", "bumpy"])
+def test_depth_changes_no_verdict(bed):
+    """z is a depth. It is mentioned in a note and used by no check."""
+    for seed in range(12):
+        points, rows = _mixed_mesh(seed)
+        if seed % 4:
+            points, rows = _break(points, rows, np.random.default_rng(seed))
+        flat = validate_mesh_elements(table(points, rows))
+        deep = validate_mesh_elements(table(np.c_[points, bed(*points.T)], rows))
+        assert deep.violations == flat.violations and deep.ok == flat.ok
+        assert [n.category for n in deep.notes if n not in flat.notes] == ["NON_PLANAR_MESH"]
+    pts, rows = grid(4)
+    assert validate_mesh_elements(table(np.c_[pts, bed(*pts.T)], rows)).ok
 
 
 # ── units, position and tolerance ────────────────────────────────────────────

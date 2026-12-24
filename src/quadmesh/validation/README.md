@@ -21,6 +21,17 @@ A `CHILmesh` turns clockwise rows counter-clockwise when it is built. To find
 inverted elements, check the arrays before you build one, or after you changed
 `points` or `connectivity_list` in place.
 
+A mesh of triangles, or a mixed mesh in which triangles are wanted:
+
+```python
+validate_mesh_elements(mesh, forbid_interior_triangles=False)
+```
+
+This switches off `INTERIOR_TRIANGLE_FORBIDDEN` and
+`INTERIOR_LAYER_TRIANGLE_FORBIDDEN`. The layers are then not computed.
+
+Every check uses x and y only, so the depth in z does not change the result.
+
 ## Violations
 
 | Category | Meaning | `element_ids` |
@@ -36,13 +47,13 @@ inverted elements, check the arrays before you build one, or after you changed
 | `DUPLICATE_ELEMENT` | Same vertices as an earlier element | 2 |
 | `EDGE_CROSSING` | Common area, and sides without a common vertex cross | 2 |
 | `INTERIOR_OVERLAP` | Common area without such a crossing | 2 |
-| `HANGING_NODE` | A vertex inside a boundary edge, within 1e-6 of its length | 1 |
+| `HANGING_NODE` | A vertex of another element inside a boundary edge, within 1e-6 of its length | 1 |
 | `VERTEX_INDEX_OUT_OF_RANGE` | No such vertex. Nothing else is checked | 1 |
 | `NON_FINITE_COORDINATE` | A coordinate is NaN or infinite. Nothing else is checked | 0 |
-| `NON_PLANAR_MESH` | z varies by more than `tol` | 0 |
 
 Notes do not make a mesh invalid: `EMPTY_MESH`, `UNUSED_VERTEX`,
-`LAYERS_AUTO_TRIGGERED`, `LAYERS_AUTO_TRIGGER_FAILED`.
+`NON_PLANAR_MESH` (z varies by more than `tol`), `LAYERS_AUTO_TRIGGERED`,
+`LAYERS_AUTO_TRIGGER_FAILED`.
 
 ## What it cannot see
 
