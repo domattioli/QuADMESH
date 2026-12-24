@@ -196,7 +196,7 @@ edgeInsertion.m:L225-L234).
 | 11 | identifyEdgesFun_v2.m:L29-L31 | Keeps only boundary edges with BOTH endpoints in OV; MATLAB keeps mixed OV/IV edges. | documented, not fixed |
 | 12 | identifyEdgesFun_v2.m:L46, L58 | The initial Path(end) visit is skipped. | documented, not fixed |
 | 13 | identifyEdgesFun_v2.m:L50-L55 | Fallback takes the first boundary edge touching `u` only, and is applied at every vertex. | documented, not fixed |
-| 16 | identifyEdgesFun_v2.m:L88 | 0-based off-by-one: Python skips when `idown == 1` (MATLAB's flip case) and flips at `idown == 2` (MATLAB position 3). | documented, not fixed |
+| 16 | identifyEdgesFun_v2.m:L88 | 0-based off-by-one: Python skips when `idown == 1` (MATLAB's flip case) and flips at `idown == 2` (MATLAB position 3). On an outer ring that is walked counter-clockwise, layer 0 therefore offers no merges. | fix decided (2026-12-24), follows as its own change |
 | 17 | identifyEdgesFun_v2.m:L49, L65-L67 | No first iteration with up = down = closing edge. | documented, not fixed |
 | 18 | identifyEdgesFun_v2.m:L91 | Candidates are `ordered[1:idown]`, not positions 2..totalNumEdges-1 (differs at pinch vertices and in the flip case). | documented, not fixed |
 | 23 | PathsOnOV.m:L105-L118 | Path 1 seeds at the junction of maximum remaining degree, else the first OV vertex. | deliberate |

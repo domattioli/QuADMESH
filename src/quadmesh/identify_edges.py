@@ -199,7 +199,7 @@ def identify_edges_in_layer(domain: CHILmesh, layer_idx: int) -> LayerEdgeSelect
             # reverses entries 2:end when the down edge is 2nd in the 1-based fan
             # (identifyEdgesFun_v2.m:L88), i.e. idown == 1 here, which the check
             # above skips instead. This branch flips at idown == 2 (MATLAB
-            # position 3). Kept as is by operator ruling (document only).
+            # position 3). The fix is decided and follows as its own change.
             if idown == 2:
                 ordered = np.concatenate([ordered[:1], ordered[1:][::-1]])
                 idown = int(np.where(ordered == down_edge)[0][0])
