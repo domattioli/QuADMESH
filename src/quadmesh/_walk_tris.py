@@ -26,6 +26,7 @@ from .convexify import FLAT_SINE, LOW_SINE, corner_sines
 # reflex corner costs as much as a detour through ten good quads.
 POOR_COST = 4.0
 NOT_CONVEX_COST = 10.0
+NO_AREA = 1e-9  # a triangle whose smallest corner sine is not above this has no area
 # Splitting a boundary edge adds a vertex and a straight corner.
 BOUNDARY_COST = 5.0
 
@@ -136,7 +137,7 @@ def close_interior_tris(
                 r, s = ring[2:]
                 for tri, rest, quad in (((u, r, s), (v, u, s), [u, s, v, z]),
                                         ((r, s, v), (v, u, r), [u, r, v, z])):
-                    if min(corner_sines(xy[list(t)]).min() for t in (tri, rest)) <= FLAT_SINE:
+                    if min(corner_sines(xy[list(t)]).min() for t in (tri, rest)) <= NO_AREA:
                         continue
                     came = frozenset((quad[1], v if quad[1] == r else u))
                     step = _Place(tri, side, came, quad, place)

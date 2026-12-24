@@ -174,6 +174,14 @@ def test_lone_triangle_leaves_through_the_boundary(split):
         assert len(left) == 1 and any(frozenset(e) in edge for e in zip(t, t[1:] + t[:1], strict=True))
 
 
+def test_very_thin_elements_do_not_block_the_way():
+    points, quads, tris = _grid(0, 3)
+    points[:, 1] *= 1e-7
+    out, left, xyz = close_interior_tris(quads, tris[1:], points)
+    assert len(left) == 0
+    assert defects(xyz[:, :2] * [1, 1e7], _rows(out, left)) == {}
+
+
 def test_mesh_without_interior_triangles_is_returned_as_it_came():
     points, quads, tris = _grid(0, 5)
     out, left, xyz = close_interior_tris(quads, tris, points)
