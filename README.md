@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="videos/quadmesh_logo.gif" alt="QuADMESH logo: triangles in, quads out" width="680">
+  <img src="https://raw.githubusercontent.com/domattioli/QuADMESH/v0.3.0/videos/quadmesh_logo.gif" alt="QuADMESH logo: triangles in, quads out" width="680">
 </h1>
 
 <p align="center">
@@ -25,7 +25,7 @@
   <a href="https://github.com/domattioli/QuADMESH/actions/workflows/tests.yml"><img src="https://github.com/domattioli/QuADMESH/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
   <a href="https://github.com/domattioli/QuADMESH/issues"><img src="https://img.shields.io/github/issues/domattioli/QuADMESH.svg" alt="Open issues"></a>
   <a href="https://doi.org/10.5281/zenodo.20350483"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.20350483.svg" alt="DOI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm%20NC%20%2B%20No--AI-red.svg" alt="License"></a>
+  <a href="https://github.com/domattioli/QuADMESH/blob/v0.3.0/LICENSE"><img src="https://img.shields.io/badge/License-PolyForm%20NC%20%2B%20No--AI-red.svg" alt="License"></a>
 </p>
 
 ## Table of Contents
@@ -43,7 +43,7 @@
 
 ## 1. Status & Roadmap
 
-Current release: 0.3.0; see [CHANGELOG](CHANGELOG.md).
+Current release: 0.3.0; see [CHANGELOG](https://github.com/domattioli/QuADMESH/blob/v0.3.0/CHANGELOG.md).
 
 - **Now:** boundary-layer quality ([#90](https://github.com/domattioli/QuADMESH/issues/90)).
 - **Next:** boundary-type-aware layer seeding ([#77](https://github.com/domattioli/QuADMESH/issues/77)); a MATLAB parity oracle ([#116](https://github.com/domattioli/QuADMESH/issues/116)); wire `tri2quad(aggressive=)` to CHILmesh `merge_elements`.
@@ -128,9 +128,9 @@ set -a; . ./.env; set +a; quadmesh --from-registry Block_O.14 -o out.14
 
 ## 6. Documentation
 
-- [Algorithm](docs/algorithm.md) and [MATLAB mapping](docs/MAPPING.md)
-- [Python quickstart](docs/python-quickstart.md) and [repository layout](docs/repository-layout.md)
-- [Performance and benchmarks](docs/benchmarks/README.md) (`quadmesh-bench`, diagnostics)
+- [Algorithm](https://github.com/domattioli/QuADMESH/blob/v0.3.0/docs/algorithm.md) and [MATLAB mapping](https://github.com/domattioli/QuADMESH/blob/v0.3.0/docs/MAPPING.md)
+- [Python quickstart](https://github.com/domattioli/QuADMESH/blob/v0.3.0/docs/python-quickstart.md) and [repository layout](https://github.com/domattioli/QuADMESH/blob/v0.3.0/docs/repository-layout.md)
+- [Performance and benchmarks](https://github.com/domattioli/QuADMESH/blob/v0.3.0/docs/benchmarks/README.md) (`quadmesh-bench`, diagnostics)
 
 [Back to top](#table-of-contents)
 
@@ -159,7 +159,7 @@ The DOI resolves to the latest release; version DOIs are on the [Zenodo record](
 
 ## 9. Contributing & Contact
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). To share a mesh, see [docs/share-your-mesh.md](docs/share-your-mesh.md).
+See [CONTRIBUTING.md](https://github.com/domattioli/QuADMESH/blob/v0.3.0/CONTRIBUTING.md). To share a mesh, see [docs/share-your-mesh.md](https://github.com/domattioli/QuADMESH/blob/v0.3.0/docs/share-your-mesh.md).
 
 Dominik Mattioli (repo owner): [GitHub](https://github.com/domattioli) | Ethan J. Kubatko: [OSU profile](https://people.engineering.osu.edu/people/kubatko.3)
 

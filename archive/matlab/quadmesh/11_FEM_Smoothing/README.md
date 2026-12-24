@@ -9,4 +9,4 @@ We believe, but have not proved, that the code comes from OceanMesh2D, which is 
 
 `PostProcessRoutine.m` still calls `FEMSmooth`, but inside a `try` block: without the file it prints a message and goes on with `MCSmooth` alone. `twoPartSmoother.m` calls `FEMSmoother`, a function that was not in this archive before the removal either.
 
-The Python port uses `direct_smoother` of [CHILmesh](https://github.com/domattioli/CHILmesh) instead, which was written from the formula of Balendran (1999), and `boundary_edges()` of the same package.
+The Python port uses `direct_smoother` of [CHILmesh](https://github.com/domattioli/CHILmesh) instead. Its docstring names Balendran (1999) and, for one choice, `FEMSmooth.m`.
