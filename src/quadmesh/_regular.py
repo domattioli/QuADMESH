@@ -9,12 +9,13 @@ input outline. ``_close_strips`` does this first.
 After that ``_local_steps`` makes small changes near irregular vertices: cut a
 patch of quads again, close a quad across its diagonal, open two edges into a quad.
 ``_walks`` moves a flat quad at the outline along it, to a place where one of the
-small changes can take it away.
+small changes can take it away. ``_open_flats`` gives each flat quad that is left a
+second quad at its flat corner, with new vertices when it must.
 
 A change counts only when the cost of the place gets lower after the vertices
 around it were moved to their new places. The cost holds the valence of the
 vertices, the shape of the quads and the length of the edges relative to the
-wanted size.
+wanted size. The outline never changes, apart from the middle vertices.
 """
 from __future__ import annotations
 
@@ -90,7 +91,8 @@ class QuadNet:
         self.failed: Set[tuple] = set()  # cuts of patches
         self.no_step: Dict[int, frozenset] = {}  # quads near a vertex without a small change
         self.no_strip: Dict[int, Set[int]] = {}  # quads that were searched from a vertex
-        self.table = np.zeros(0)  # valence costs for 0 to 15 quads, one block for each kind of vertex
+        # Valence costs for 0 to ``most`` quads, one block for each kind of vertex.
+        self.table = np.zeros(0)
         self.block: Dict[Tuple[int, bool], int] = {}
         self.low = LOW
         # Known until something changes nearby:
@@ -100,6 +102,7 @@ class QuadNet:
         self.wide: Dict[int, frozenset] = {}  # quads at the cell of a vertex
         for q in np.asarray(quads, int).tolist():
             self._add(tuple(q))
+        self.most = 16 + max(map(len, self.at.values()))
         self.ahead = {a: b for a, b in self.left if (b, a) not in self.left}  # along the outline
         self.behind = {b: a for a, b in self.ahead.items()}
         self.frozen = set(frozen)
@@ -213,11 +216,11 @@ class QuadNet:
         return d * d + (3.0 if n < 3 else 0.0)
 
     def costs_at(self, v: int) -> int:
-        """Where the valence costs of ``v`` for 0 to 15 quads start in ``table``."""
+        """Where the valence costs of ``v`` start in ``table``."""
         kind = (self.ideal.get(v, 0), v in self.keep)
         if kind not in self.block:
             self.block[kind] = len(self.table)
-            self.table = np.r_[self.table, [self.valence_cost(v, n) for n in range(16)]]
+            self.table = np.r_[self.table, [self.valence_cost(v, n) for n in range(self.most + 1)]]
         return self.block[kind]
 
     def quad_cost(self, q: Row, xy, size) -> float:
@@ -255,6 +258,11 @@ class QuadNet:
                 continue
             cost += t if u in rim and v in rim else 0.5 * t
         return cost
+
+    def _area(self, q: Row) -> float:
+        """Twice the area of a quad where it is now, below 0 when it is turned over."""
+        (ax, ay), (bx, by), (cx, cy), (dx, dy) = (self.xy[v] for v in q)
+        return (cx - ax) * (dy - by) - (cy - ay) * (dx - bx)
 
     def _price(self, r: int) -> float:
         cost = self.price.get(r)
@@ -340,15 +348,19 @@ class QuadNet:
             size.append(sum(size[w] for w in nb) / len(nb))
         self._average(joined, xy, RELAX_SWEEPS)
         change = None
-        for q in (*rows, *(self.rows[r] for r in rest)):
+        after = [*rows, *(self.rows[r] for r in rest)]
+        for q in after:
             gain -= self.quad_cost(q, xy, size)
             if gain < least:
                 break
         else:
+            folds = sum(self._area(q) < 0 for q in after)
             change = _Change(gain, dead, rows, {v: xy[v] for v in old}, tuple(xy[n0:]))
         for v, place in old.items():
             xy[v] = place
         del xy[n0:], size[n0:]
+        if change and folds and folds > sum(self._area(self.rows[r]) < 0 for r in before):
+            return None  # it would turn a quad over
         return change
 
     def apply(self, c: _Change) -> Set[int]:
@@ -454,7 +466,7 @@ class QuadNet:
                     return None  # a triangle is left
         hint = {}
         for a, vs in members.items():
-            if a not in self.ahead:
+            if self.moves(a):
                 pts = [self.xy[v] for v in [a, *vs]]
                 hint[a] = (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
         return self.attempt(dead, rows, least=least, hint=hint)
@@ -581,6 +593,19 @@ def _patches(net: QuadNet, v: int, most: int):
     return out
 
 
+def _cut(net: QuadNet, rows, loop: Row, cells, least: float) -> Optional[_Change]:
+    """The change that cuts the patch ``rows`` with the outline ``loop`` into ``cells``;
+    ids from ``len(loop)`` are new vertices, placed between their neighbours."""
+    n = len(loop)
+    new = []
+    for k in range(n, 1 + max(max(c) for c in cells)):
+        ends = {loop[w] for c in cells if k in c for w in (c[c.index(k) - 1], c[c.index(k) - 3]) if w < n}
+        ends = [net.xy[w] for w in sorted(ends)] or [net.xy[w] for w in loop]
+        new.append((sum(p[0] for p in ends) / len(ends), sum(p[1] for p in ends) / len(ends)))
+    ids = (*loop, *range(len(net.xy), len(net.xy) + len(new)))
+    return net.attempt(rows, [tuple(ids[k] for k in c) for c in cells], tuple(new), least)
+
+
 def _recuts(net: QuadNet, v: int, best: Optional[_Change], least: float) -> Optional[_Change]:
     """The better one of ``best`` and the best change that cuts a patch at ``v`` again.
     ``RECUTS_TRIED`` cuts with the best valences get a full trial."""
@@ -612,7 +637,7 @@ def _recuts(net: QuadNet, v: int, best: Optional[_Change], least: float) -> Opti
         group, ways = groups[g]
         p, i = divmod(at - int(start[g]), len(ways.cells))
         rows, loop, _ = group[p]
-        n, value = len(loop), float(gain[at])
+        value = float(gain[at])
         if value <= 0 and tried >= EVEN_TRIED:
             break
         if value == 0 and ways.sets[i] == {frozenset(loop.index(w) for w in net.rows[r]) for r in rows}:
@@ -621,13 +646,7 @@ def _recuts(net: QuadNet, v: int, best: Optional[_Change], least: float) -> Opti
         if key in net.failed:
             continue
         tried += 1
-        new = ()
-        if any(n in c for c in ways.cells[i]):
-            ends = {loop[c[(c.index(n) + 1) % 4]] for c in ways.cells[i] if n in c}
-            new = ((sum(net.xy[w][0] for w in ends) / len(ends), sum(net.xy[w][1] for w in ends) / len(ends)),)
-        ids = (*loop, len(net.xy))
-        c = net.attempt(rows, [tuple(ids[k] for k in cell) for cell in ways.cells[i]], new,
-                        least if best is None else best.gain)
+        c = _cut(net, rows, loop, ways.cells[i], least if best is None else best.gain)
         if c is not None:
             best = c
         elif best is None:
@@ -704,14 +723,14 @@ def _walks(net: QuadNet) -> int:
             continue
         total = best = 0.0
         length = kept = 0
-        here, seen, changed = v, set(), set()
+        here, seen = v, set()
         for _ in range(WALK):
             pick = _best_step(net, here, -WALK_LOSS)
             if pick is None or total + pick.gain < -WALK_LOSS or (
                     frozenset(map(frozenset, pick.rows)) in seen):
                 break
             seen.add(frozenset(frozenset(net.rows[r]) for r in pick.dead))
-            changed |= net.apply(pick)
+            net.apply(pick)
             total += pick.gain
             length += 1
             if total > best + 1e-6:
@@ -738,19 +757,6 @@ def _rows_behind(n: int, k: int) -> Tuple[Tuple[Row, ...], ...]:
     return tuple((*row, *(tuple(ids[v] for v in c) for c in cells)) for cells in _splits(len(ids)))
 
 
-def _with_new(net: QuadNet, rows, loop: Row, cells, n_new: int, least: float) -> Optional[_Change]:
-    """The change that cuts the patch ``rows`` with the outline ``loop`` into ``cells``;
-    ids from ``len(loop)`` are new vertices, placed between their neighbours."""
-    n = len(loop)
-    new = []
-    for k in range(n, n + n_new):
-        ends = {loop[w] for c in cells if k in c for w in (c[c.index(k) - 1], c[c.index(k) - 3]) if w < n}
-        ends = [net.xy[w] for w in sorted(ends)] or [net.xy[w] for w in loop]
-        new.append((sum(p[0] for p in ends) / len(ends), sum(p[1] for p in ends) / len(ends)))
-    ids = (*loop, *range(len(net.xy), len(net.xy) + n_new))
-    return net.attempt(rows, [tuple(ids[k] for k in c) for c in cells], tuple(new), least)
-
-
 def _open_flats(net: QuadNet) -> int:
     """Give each vertex of the outline that has one flat quad a second one, also when
     that takes new vertices: a row of them in a patch of two or three quads, or four
@@ -774,11 +780,10 @@ def _open_flats(net: QuadNet) -> int:
                         if v not in turned[1:k + 1]:
                             continue
                         for cells in _rows_behind(m, k):
-                            best = _with_new(net, rows, turned, cells, k,
-                                             LEAST if best is None else best.gain) or best
+                            best = _cut(net, rows, turned, cells, LEAST if best is None else best.gain) or best
         k = net.rows[r].index(v)
         loop = net.rows[r][k:] + net.rows[r][:k]
-        best = _with_new(net, (r,), loop, _INSET, 4, LEAST if best is None else best.gain) or best
+        best = _cut(net, (r,), loop, _INSET, LEAST if best is None else best.gain) or best
         if best is not None:
             net.apply(best)
             n += 1
