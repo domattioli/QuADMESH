@@ -36,10 +36,8 @@ PATCH_QUADS = 4
 RECUTS_TRIED = 12
 # Largest patch outline that may get a new vertex.
 STAR_CORNERS = 10
-# Longest row of changes in ``_chains``, the cost it may run up, cuts per vertex.
-CHAIN = 6
-CHAIN_LOSS = 3.0
-CHAIN_TRIED = 5
+
+LOW, SHORT, LONG, MIDDLE = 8.0, 1.5, 0.6, 1.0
 
 Row = Tuple[int, ...]
 Place = Tuple[float, float]
@@ -124,7 +122,7 @@ class QuadNet:
         if v in self.ideal:
             d = n - self.ideal[v]
             return d * d + (2.0 if n == 1 and self.ideal[v] > 1 else 0.0) + (
-                0.0 if v in self.keep else 1.0)
+                0.0 if v in self.keep else MIDDLE)
         d = n - 4
         return d * d + (3.0 if n < 3 else 0.0)
 
@@ -142,7 +140,7 @@ class QuadNet:
             x0, y0, x1, y1 = x1, y1, x2, y2
         cost = max(0.0, 0.8 - worst)
         if worst < 0.3:
-            cost += 8.0 * (0.3 - worst)
+            cost += LOW * (0.3 - worst)
             if worst <= 1e-6:
                 cost += 3.0
         return cost
@@ -151,8 +149,8 @@ class QuadNet:
     def _length_cost(pa, pb, size) -> float:
         r = hypot(pa[0] - pb[0], pa[1] - pb[1]) / size
         if r < 0.7:
-            return 1.5 * (0.7 - r) + 0.1
-        return 0.6 * (r - 1.4) if r > 1.4 else 0.0
+            return SHORT * (0.7 - r) + 0.1
+        return LONG * (r - 1.4) if r > 1.4 else 0.0
 
     def cost(self) -> float:
         out = sum(self._valence_cost(v, len(rs)) for v, rs in self.at.items() if rs)
@@ -468,7 +466,10 @@ def _recuts(net: QuadNet, v: int, most: int, tried: int, least: float) -> List[_
         costs = np.array([[net._valence_cost(w, m + c) for c in range(count.max() + 1)]
                           for w, m in zip(loop, rest.tolist(), strict=True)])
         gain = now - costs[np.arange(len(loop)), count].sum(axis=1) - np.where(inner, (inner - 4) ** 2, 0)
+        same = {frozenset(loop.index(w) for w in net.rows[r]) for r in rows}
         for i in np.flatnonzero(gain > min(-0.5, least)):
+            if gain[i] == 0 and same == set(map(frozenset, ways[i])):
+                continue  # the quads as they are
             ranked.append((-float(gain[i]), len(rows), k, int(i), rows, loop, ways[i]))
     ranked.sort(key=lambda t: t[:4])
     out = []
@@ -540,52 +541,16 @@ def _local_steps(net: QuadNet, rounds: int = 30) -> int:
     return n
 
 
-def _chains(net: QuadNet, depth: int = CHAIN) -> int:
-    """Rows of changes that gain only together: from each irregular vertex the best
-    next change, even one that costs, up to ``depth`` times; then back to the best
-    point of the row."""
-    n = 0
-    for v in sorted(net.at):
-        if not _off(net, v):
-            continue
-        total = best = 0.0
-        length = kept = 0
-        near, seen = {v}, set()
-        for _ in range(depth):
-            options = []
-            for w in sorted(near):
-                if _off(net, w):
-                    options += _options(net, w, -CHAIN_LOSS, CHAIN_TRIED)
-            options.sort(key=lambda c: -c.gain)
-            pick = next((c for c in options if frozenset(map(frozenset, c.rows)) not in seen), None)
-            if pick is None or total + pick.gain < -CHAIN_LOSS:
-                break
-            seen.add(frozenset(frozenset(net.rows[r]) for r in pick.dead))
-            near = net.apply(pick)
-            near = {w for q in pick.rows for w in q}
-            total += pick.gain
-            length += 1
-            if total > best + 1e-6:
-                best, kept = total, length
-        for _ in range(length - kept):
-            net.revert()
-        n += kept
-    return n
-
-
-def even_out(quads, points, size, keep, chains=0):
+def even_out(quads, points, size, keep, rounds=2):
     """The net after both passes, twice."""
     net = QuadNet(quads, points, size, keep)
     done = []
-    for k in range(1 + chains):
+    for _ in range(rounds):
         net.relax()
         done.append(round(net.cost(), 1))
         done.append(_close_strips(net))
         net.relax()
         done.append(_local_steps(net))
-        if k < chains:
-            net.relax()
-            done.append(_chains(net))
     net.relax()
     done.append(round(net.cost(), 1))
     return net, done
