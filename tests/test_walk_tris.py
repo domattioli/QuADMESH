@@ -6,6 +6,7 @@ such a triangle from quad to quad to another triangle or to the boundary.
 """
 from __future__ import annotations
 
+import importlib
 import warnings
 
 import numpy as np
@@ -28,12 +29,12 @@ FAN = (
      [13, 15, 3], [15, 12, 3]],
 )
 JUMP = (
-    [[1.41719, -0.06163], [1.73621, 0.00192], [1.43699, 0.21383], [1.46828, 0.25336],
-     [1.46397, 0.42522], [1.20709, 0.03174], [1.16211, 0.04978], [0.96557, -0.15569],
-     [1.43395, 0.17761], [1.04108, -0.18601], [1.71413, 0.13193], [1.20045, 0.45381],
-     [1.50924, 0.2209], [0.86447, 0.35562]],
-    [[6, 11, 13], [7, 6, 13], [9, 5, 6], [1, 10, 0], [2, 4, 11], [2, 11, 6], [5, 8, 6],
-     [8, 2, 6], [8, 5, 0], [10, 8, 0], [2, 3, 4], [12, 8, 10], [8, 12, 2], [12, 3, 2]],
+    [[1.16211, 0.04978], [1.71413, 0.13193], [1.20709, 0.03174], [1.46828, 0.25336],
+     [1.04108, -0.18601], [1.20045, 0.45381], [1.43395, 0.17761], [1.43699, 0.21383],
+     [1.46397, 0.42522], [1.41719, -0.06163], [0.86447, 0.35562], [0.96557, -0.15569],
+     [1.50924, 0.2209], [1.73621, 0.00192]],
+    [[0, 5, 10], [11, 0, 10], [4, 2, 0], [13, 1, 9], [7, 8, 5], [7, 5, 0], [2, 6, 0], [6, 7, 0],
+     [6, 2, 9], [1, 6, 9], [7, 3, 8], [12, 6, 1], [6, 12, 7], [12, 3, 7]],
 )
 # A refused triangle lies beside the one that the point insertion clears. Its edge was
 # taken for the coast and split, which left a hanging vertex.
@@ -56,6 +57,7 @@ IN_LINE = (
      [15, 0, 8], [8, 7, 15], [0, 3, 12], [2, 0, 17], [7, 4, 10], [4, 5, 10], [8, 0, 12],
      [6, 4, 14], [7, 5, 15], [15, 5, 0], [0, 9, 16], [0, 16, 17], [16, 2, 17], [7, 13, 18]],
 )
+CALLER = importlib.import_module("quadmesh.tri2quad")
 MESHES = pytest.mark.parametrize("mesh", [FAN, JUMP], ids=["fan", "jump"])
 
 
@@ -81,10 +83,14 @@ def _check(out, mesh) -> int:
 
 @MESHES
 @pytest.mark.parametrize("convex", [True, False])
-def test_uneven_mesh_becomes_all_quads(mesh, convex):
+def test_uneven_mesh_becomes_all_quads(mesh, convex, monkeypatch):
+    walks = []
+    monkeypatch.setattr(CALLER, "close_interior_tris",
+                        lambda *a, **k: walks.append(1) or close_interior_tris(*a, **k))
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)  # tri2quad warns of interior triangles
         assert _check(tri2quad(_read(mesh), convex_quads=convex), mesh) == 0
+    assert walks, "the sweep alone closed every triangle; the test needs another mesh"
 
 
 @pytest.mark.parametrize("mesh, options", [
@@ -100,9 +106,7 @@ def test_no_hanging_vertex_and_no_element_without_area(mesh, options):
 @pytest.mark.parametrize("option", ["remove_boundary_tris", "refuse_boundary_merge"])
 def test_triangle_may_stay_at_the_boundary_when_asked(mesh, option):
     out = tri2quad(_read(mesh), convex_quads=False, **{option: option == "refuse_boundary_merge"})
-    stay = _check(out, mesh)
-    # The sweep of JUMP pairs every triangle, so without the refusal none is left.
-    assert stay >= 1 or (mesh is JUMP and option == "remove_boundary_tris")
+    assert _check(out, mesh) >= 1
 
 
 @MESHES

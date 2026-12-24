@@ -225,7 +225,10 @@ def test_fan_nodes_keep_valence_4_next_to_a_vertex_split(seed, monkeypatch):
     recognised after that (seeds 8 and 32), and a triangle with no ring contact
     must still find a partner (seed 28). Not every mesh keeps the rule: of the fan
     nodes in seeds 0 to 149, 19 of 544 end with 3 or 5 quads."""
-    ctxs, pts = [], []
+    ctxs, pts, partners = [], [], []
+    rematch = tr.SweepContext._close_by_rematch
+    monkeypatch.setattr(tr.SweepContext, "_close_by_rematch",
+                        lambda *a, **k: (partners.append(rematch(*a, **k)), partners[-1])[1])
     init, per_layer = tr.SweepContext.__init__, t2q._quadmesh_plus_per_layer
     monkeypatch.setattr(tr.SweepContext, "__init__",
                         lambda self, *a, **k: (init(self, *a, **k), ctxs.append(self))[0])
@@ -241,6 +244,7 @@ def test_fan_nodes_keep_valence_4_next_to_a_vertex_split(seed, monkeypatch):
     q = t2q.tri2quad_routine(mesh, fan_valence4=True)
     P, rows = np.asarray(q.points)[:, :2], np.asarray(q.connectivity_list).astype(int)
     assert all(len(set(r)) == 4 for r in rows.tolist())
+    assert any(partners) == (seed == 28)
     ctx = ctxs[0]
     fans = [rec["m"] for k, rec in enumerate(ctx.fan_records) if k not in ctx.fan_undone]
     assert fans

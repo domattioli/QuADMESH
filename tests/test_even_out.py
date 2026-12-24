@@ -422,14 +422,19 @@ def _with_sharp_corners(sides, hole=False):
 
 # ``runs``: a second poor corner beside the sharp one, also in the result without the pass,
 # takes one more run to find that out, and another one leaves that place out.
-@pytest.mark.parametrize("sides, hole, runs", [
-    (["top"], False, 1),
-    (["right"], False, 3),
-    (["right", "left", "top"], False, 3),
-    ([], True, 2),
-    (["left", "top"], True, 3),
+# ``quads``, ``more``, ``short``: limits against the result without the pass. They were
+# 0.8, 10 and 0.5 for all before the MATLAB merge rule (docs/MAPPING.md, item 16). That
+# result now has 52 to 79 quads (73 to 79 before) and more regular vertices, so less is
+# left to gain. The mesh with three sharp corners is also worse itself: 19.5 % short edges
+# (8.1 % before). Three of the five need a third complete run (two before).
+@pytest.mark.parametrize("sides, hole, runs, quads, more, short", [
+    (["top"], False, 1, 0.95, 5, 0.75),
+    (["right"], False, 3, 0.95, 6, 0.5),
+    (["right", "left", "top"], False, 3, 0.8, 9, 0.6),
+    ([], True, 2, 0.95, 10, 0.55),
+    (["left", "top"], True, 3, 0.85, 10, 0.5),
 ])
-def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs):
+def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs, quads, more, short):
     """A corner of 8 degrees leaves a low quad in every result. The pass stays on in
     the rest of the mesh, and the mesh costs at most two more complete runs."""
     tris = _with_sharp_corners(sides, hole)
@@ -443,9 +448,25 @@ def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs
     assert len(done) == runs
     assert (s["ncvx"], s["lost"]) == (0, 0) and abs(s["area %"]) < 1e-9
     assert len(sides) + hole <= s["<0.2"] <= p["<0.2"]
-    assert s["quads"] < 0.95 * p["quads"]
-    assert s["val4 %"] > p["val4 %"] + 5
-    assert s["short %"] < 0.75 * p["short %"]
+    assert s["quads"] < quads * p["quads"]
+    assert s["val4 %"] > p["val4 %"] + more
+    assert s["short %"] < short * p["short %"]
+
+
+def test_poor_corner_of_the_sweep_can_stay_beside_a_sharp_one():
+    """The mesh of the next test before the MATLAB merge rule (docs/MAPPING.md, item 16).
+    The result without the pass now has the corner of 177 degrees too, so the pass may
+    keep it: the worst corner sine is 0.052 (0.105 before that rule)."""
+    points = np.array([(0, 0), (1, 0), (2, 0), (0, 1), (1.157, 1.206), (2, 1), (0, 2), (1, 2),
+                       (2, 2), (-9.541, 1.5)])
+    rows = np.array([(0, 1, 3), (1, 4, 3), (4, 1, 2), (5, 4, 2), (6, 3, 4), (7, 6, 4),
+                     (4, 5, 8), (4, 8, 7), (6, 9, 3)])
+    tris = CHILmesh(rows, np.c_[points, np.zeros(10)])
+    plain = pipeline.post_process_routine(
+        tri2quad(tris), preserve_boundary=True, protected_points=boundary_points(tris))
+    out = run_pipeline(tris, preserve_boundary=True)
+    worst, before = (corner_sines(m.points, m.connectivity_list).min() for m in (out, plain))
+    assert worst == pytest.approx(0.052, abs=1e-3) and worst >= before - 1e-9
 
 
 def test_sharp_corner_hides_no_second_poor_corner():
@@ -556,7 +577,9 @@ def test_touching_islands_do_not_switch_the_pass_off(name, monkeypatch):
     # Without the pass:
     monkeypatch.setattr(reg, "even_out", lambda quad, *a, **k: quad)
     plain = run_pipeline(mesh, preserve_boundary=True)
-    assert _regular_share(out) > _regular_share(plain) + 0.03
+    # 0.05 for all before the MATLAB merge rule; the chain of islands gains 0.035 now.
+    gain = 0.03 if name == "chain of islands" else 0.05
+    assert _regular_share(out) > _regular_share(plain) + gain
 
 
 def _regular_share(mesh):
