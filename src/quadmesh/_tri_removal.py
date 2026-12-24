@@ -1775,7 +1775,8 @@ class SweepContext:
             removed = [("t", [b, p, q])] + [
                 ("q" if el[0] == "q" else "t", self.elem_verts(el)) for el in elems]
             added = [("q", quad)] + [
-                ("q" if el[0] == "q" else "t", vs) for vs, _ in checks[1:1 + len(elems)]]
+                ("q" if el[0] == "q" else "t", vs)
+                for el, (vs, _) in zip(elems, checks[1:], strict=False)]
             if sector is not None:
                 removed += [("t", self.tri_row(t)) for t in sector[0]]
             for sw, new, guard in bridges:
