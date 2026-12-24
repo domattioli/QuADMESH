@@ -444,9 +444,8 @@ def post_process_routine(
         n_smooth_iter: Passes for fem_smoother.
         max_outer_iter: Outer loop cap.
         max_inner_iter: Inner loop cap (doublet + QVM).
-        repair: Apply ``repair_chilmesh`` as a final pass — snap
-            boundary midpoints, fix bowties, dissolve+remesh validator
-            clusters. Off by default (element count + quality drift can
+        repair: Apply ``repair_chilmesh`` as a final pass — fix
+            bowties, dissolve+remesh validator clusters. No vertex moves. Off by default (element count + quality drift can
             break parity baselines); opt-in via ``repair=True`` or call
             ``repair_chilmesh`` directly after this routine.
         truss_smooth: If True, apply truss_smoother before fem_smoother.

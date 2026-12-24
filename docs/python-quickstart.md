@@ -38,6 +38,10 @@ quadmesh mesh.14 -o out.14 --no-remove-edges --n-smooth-iter 100
 quadmesh mesh.14 -o out.14 --no-post-process
 ```
 
+The output has no open or land boundary segments (NOPE and NBOU blocks), because the
+conversion renumbers the nodes. The command warns when the input had some. Define
+them again before you run a model.
+
 ## v0.2 new
 
 - `CleanupBoundaryQuads` shift mode (`can_remove_edges=False`). It moves a corner inward.
