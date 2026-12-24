@@ -101,8 +101,11 @@ After the loop, triangles that belong to no layer go to the global matcher `_mat
 |---|---|---|---|
 | Boundary-triangle removal | `_remove_boundary_tris` (`tri2quad.py:280`) | on (`remove_boundary_tris=True`) | prefers dropping a triangle over collapsing a boundary edge (`minimize_boundary_change=None` resolves to `True`) |
 | Edge swap of tri-quad-tri fans | `_edge_swap_tri_pairs` (`tri2quad.py:402`) | on | adds none |
+| Walk of interior triangles | `close_interior_tris` (`_walk_tris.py`) | on | adds one point on a boundary edge when the way ends there |
 | Point insertion | `_point_insert_tri_pairs` (`tri2quad.py:529`) | on (`point_insert=True`, `tri2quad.py:1003`) | adds one interior point per cleared triangle |
 | Refused boundary triangles | appended as triangles (`tri2quad.py:1124-1131`) | off (`refuse_boundary_merge=False`) | adds none |
+
+The walk acts only when the sweep left an interior triangle. In a very uneven mesh, with elements many times smaller than their neighbors, every vertex split and every insertion at a leftover triangle can fold an element, and the sweep then leaves it. The walk needs no vertex to move: a triangle beside a quad changes places with the half of that quad beyond a diagonal, so it goes from quad to quad until it meets another triangle, which makes a quad with it, or the boundary. It takes the way with the fewest and best quads. The quads on the way can get a flat or reflex corner, and the re-cut that follows mends them.
 
 Point insertion runs only on the `"layered"` path and only on triangles that are still unpaired (`tri2quad.py:1118`). Set `point_insert=False` to keep those triangles as boundary triangles. Set `can_remove_edges=False` to stop boundary-edge collapse during routing.
 
