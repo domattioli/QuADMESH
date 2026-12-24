@@ -13,18 +13,21 @@ The layer sweep leaves two kinds of non-convex quads:
 
 ``convexify_quads`` (mesh in, mesh out) and ``convexify_arrays`` (arrays in,
 arrays out) accept any conforming quad mesh. They re-cut a small patch around
-each such quad. The outline of the patch never changes and every new quad is strictly convex, so the new quads
-tile the patch exactly: no hole, no overlap, no hanging node, same area, and no
-vertex moves. All new vertices are inside the patch, so the domain boundary is
-not split either.
+each such quad. The outline of the patch never changes and every new quad is
+strictly convex, so the new quads tile the patch exactly: no hole, no overlap,
+no hanging node, same area, and no vertex moves. All new vertices are inside the
+patch, so the domain boundary is not split either.
+
+Afterwards quads that are convex but have a very sharp or a very flat corner
+(``LOW_SINE``) are re-cut the same way where that helps.
 """
 
 from __future__ import annotations
 
 import warnings
 from functools import lru_cache
-from itertools import product
-from typing import Dict, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
+from itertools import combinations, product
+from typing import Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -36,9 +39,26 @@ from ._rows import quad_row_mask
 # far below any usable corner and far above the rounding error of a midpoint.
 FLAT_SINE = 1e-6
 
+# A strictly convex quad with a corner sine up to LOW_SINE is re-cut too, if the
+# re-cut reaches a higher step of SINE_LADDER. Only up to VERY_LOW_SINE may that
+# add vertices: every new vertex makes the edges around it shorter than the size
+# the triangle mesh asked for.
+LOW_SINE = 0.2
+VERY_LOW_SINE = 0.05
+
 # Wanted worst corner sine of a re-cut patch, tried from left to right. The
 # cheapest re-cut (fewest new vertices) that reaches the current value wins.
 SINE_LADDER = (0.3, 0.2, 0.1, 0.05, 0.02, 0.005, FLAT_SINE)
+
+# A new edge should have at least GOOD_SIDE times the mean length of the outline
+# edges. SIDE_WEIGHT is the weight of that against the corner sines: 0.5 breaks
+# the edge-length limit of tests/test_size_drift_report.py, 1.5 costs median shape.
+GOOD_SIDE = 0.8
+SIDE_WEIGHT = 1.0
+
+# Largest patch, in quads, for a re-cut without and with a new vertex.
+SPLIT_QUADS = 4
+STAR_QUADS = 3
 
 # Starting placements per re-cut kind that go through the pattern search.
 SEARCHED = 2
@@ -52,6 +72,7 @@ class ConvexifyReport(NamedTuple):
 
     found: int  # quads that were not strictly convex
     remaining: int  # quads that still are not (see ``_inset`` for when)
+    improved: int  # re-cuts done for a convex quad with a low corner sine
     recuts: Dict[str, int]  # re-cuts done, by kind
     new_vertices: int
 
@@ -63,7 +84,7 @@ class _Patch(NamedTuple):
 
 class _Recut(NamedTuple):
     grade: float  # see _grade
-    sine: float  # worst corner sine over the new quads
+    worst: float  # see _grade
     patch: _Patch
     cells: Cells  # new quads; index k < len(loop) is loop[k], else a new vertex
     new_xy: np.ndarray  # (m, 2) coordinates of the new vertices
@@ -76,13 +97,25 @@ def corner_sines(polys: np.ndarray) -> np.ndarray:
     edge of length 0 gets -1. For a quad the smallest value is its minimum
     scaled Jacobian.
     """
+    return _sines(*_sides(polys))
+
+
+def _sides(polys: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Vector and length of the side that starts at each corner."""
     k = polys.shape[-2]
     ahead = polys[..., [*range(1, k), 0], :] - polys
-    back = ahead[..., [k - 1, *range(k - 1)], :]
+    return ahead, np.sqrt(ahead[..., 0] ** 2 + ahead[..., 1] ** 2)
+
+
+def _sines(ahead: np.ndarray, length: np.ndarray) -> np.ndarray:
+    """``corner_sines`` from the result of ``_sides``."""
+    k = length.shape[-1]
+    last = [k - 1, *range(k - 1)]
+    back = ahead[..., last, :]
     cross = back[..., 0] * ahead[..., 1] - back[..., 1] * ahead[..., 0]
-    length = np.sqrt((ahead ** 2).sum(-1) * (back ** 2).sum(-1))
-    ok = length > 0.0
-    return np.where(ok, cross / np.where(ok, length, 1.0), -1.0)
+    scale = length * length[..., last]
+    ok = scale > 0.0
+    return np.where(ok, cross / np.where(ok, scale, 1.0), -1.0)
 
 
 def _clockwise(quads_xy: np.ndarray) -> np.ndarray:
@@ -129,33 +162,62 @@ def _turned(cells: Cells, step: int) -> Cells:
     return tuple(tuple((v + step) % 6 if v < 6 else v for v in c) for c in cells)  # type: ignore[misc]
 
 
-# One new vertex (6) joined to every second outline vertex: three quads.
-_STAR: Cells = ((0, 1, 2, 6), (2, 3, 4, 6), (4, 5, 0, 6))
+@lru_cache(maxsize=None)
+def _stars(n: int) -> Tuple[Cells, ...]:
+    """Every way to cut an ``n``-gon into quads with one new vertex, ``n``."""
+    out = []
+    for first in (0, 1):
+        ring = range(first, n, 2)
+        for size in range(3, len(ring) + 1):
+            for ends in combinations(ring, size):
+                sectors = []
+                for a, b in zip(ends, ends[1:] + (ends[0] + n,), strict=True):
+                    ids = [v % n for v in range(a, b + 1)] + [n]
+                    ways = [tuple(tuple(ids[v] for v in c) for c in cells) for cells in _splits(len(ids))]
+                    # A further edge to the new vertex belongs to a larger ``ends``.
+                    sectors.append([w for w in ways if sum(n in c for c in w) == 1])
+                out += [sum(parts, ()) for parts in product(*sectors)]
+    return tuple(out)
+
+
 # Two new vertices behind the outline edge (0, 1): four quads. This is cut 2 of
 # ``_tri_removal.resplit_straight_boundary_quads``.
 _PAIR: Cells = ((5, 0, 6, 4), (0, 1, 7, 6), (1, 2, 3, 7), (6, 7, 3, 4))
 # A smaller quad inside the quad, corner joined to corner: five quads.
 _INSET: Cells = ((4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))
 
-_STARS = tuple(_turned(_STAR, k) for k in range(2))
 _PAIRS = tuple(_turned(_PAIR, k) for k in range(6))
 
 
 # -- vertex placement ----------------------------------------------------------
 
 
-def _grade(cells_xy: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+@lru_cache(maxsize=None)
+def _new_sides(ways: Tuple[Cells, ...], n: int) -> np.ndarray:
+    """``(w, c, 4)`` mask of the cell sides that are not on the ``n``-gon outline."""
+    return np.array([[[not (max(e) < n and (e[0] - e[1]) % n in (1, n - 1))
+                       for e in zip(c, c[1:] + c[:1], strict=True)] for c in cells] for cells in ways])
+
+
+def _grade(cells_xy: np.ndarray, new: np.ndarray, outline: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """``(grade, worst)`` of sets of cells, ``cells_xy`` being ``(..., c, 4, 2)``.
 
-    ``worst`` is the smallest corner sine over the ``c`` cells. ``grade``, which
-    the search maximises, adds the mean over the cells of their smallest sine,
-    so that the cells which do not hold the worst corner get a good shape too.
-    It is rounded, so that equal choices tie on every machine and the first one
-    wins.
+    ``worst`` is the smallest corner sine over the ``c`` cells or, if smaller,
+    the length of the shortest side in ``new`` relative to the mean edge of
+    ``outline``. ``grade``, which the search maximises, adds two means, so that
+    the cells which do not hold the worst corner get a good shape too: the mean
+    over the cells of their smallest sine, and the mean over the new sides of
+    their length up to ``GOOD_SIDE``. Sines do not see size, so without the
+    lengths a new vertex may end up next to an old one. The grade is rounded, so
+    that equal choices tie on every machine and the first one wins.
     """
-    per_cell = corner_sines(cells_xy).min(axis=-1)
-    worst = per_cell.min(axis=-1)
-    grade = np.where(worst > FLAT_SINE, worst + per_cell.mean(axis=-1), worst)
+    ahead, length = _sides(cells_xy)
+    sine = _sines(ahead, length).min(axis=-1)
+    around = np.maximum(_sides(outline)[1].mean(axis=-1), np.finfo(float).tiny)
+    side = length / around.reshape(around.shape + (1,) * (length.ndim - around.ndim))
+    worst = np.minimum(sine.min(axis=-1), np.where(new, side, np.inf).min(axis=(-1, -2)))
+    good = (np.minimum(side / GOOD_SIDE, 1.0) * new).sum(axis=(-1, -2)) / new.sum(axis=(-1, -2))
+    grade = np.where(worst > FLAT_SINE, worst + sine.mean(axis=-1) + SIDE_WEIGHT * good, worst)
     return np.round(grade, 9), worst
 
 
@@ -163,7 +225,8 @@ def _grade_placements(outline: np.ndarray, new_xy: np.ndarray,
                       cells: Cells) -> Tuple[np.ndarray, np.ndarray]:
     """``_grade`` for each of the ``(n, m, 2)`` placements ``new_xy``."""
     fixed = np.broadcast_to(outline, (len(new_xy),) + outline.shape)
-    return _grade(np.concatenate([fixed, new_xy], axis=1)[:, np.asarray(cells)])
+    return _grade(np.concatenate([fixed, new_xy], axis=1)[:, np.asarray(cells)],
+                  _new_sides((cells,), len(outline))[0], outline)
 
 
 def _improve(outline: np.ndarray, new_xy: np.ndarray, cells: Cells,
@@ -324,7 +387,6 @@ class _QuadPatches:
             self.changed.add(r)
             self._link(r)
 
-
     def table(self, given: np.ndarray) -> np.ndarray:
         """All quads as an array; a quad that was not re-cut keeps the vertex
         order it has in ``given``."""
@@ -342,75 +404,130 @@ def _best_split(mesh: _QuadPatches, patches: List[_Patch]) -> Optional[_Recut]:
         return None
     ways = _splits(len(patches[0].loop))
     outlines = np.array([mesh.outline(p.loop) for p in patches])
-    grades, worst = _grade(outlines[:, np.asarray(ways)])
+    new = _new_sides(ways, len(patches[0].loop))
+    grades, worst = _grade(outlines[:, np.asarray(ways)], new, outlines)
     p, w = np.unravel_index(int(np.argmax(grades)), grades.shape)
     return _Recut(float(grades[p, w]), float(worst[p, w]), patches[p], ways[w], _NO_XY)
 
 
 def _improved(mesh: _QuadPatches, cut: _Recut) -> _Recut:
-    grade, sine, new_xy = _improve(mesh.outline(cut.patch.loop), cut.new_xy, cut.cells)
-    return cut._replace(grade=grade, sine=sine, new_xy=new_xy)
+    grade, worst, new_xy = _improve(mesh.outline(cut.patch.loop), cut.new_xy, cut.cells)
+    return cut._replace(grade=grade, worst=worst, new_xy=new_xy)
 
 
-def _best_placed(mesh: _QuadPatches, patches: List[_Patch], kind: str) -> Optional[_Recut]:
-    """Best re-cut of any hexagon of ``patches`` with one or two new vertices.
+def _refined(mesh: _QuadPatches, starts: List[_Recut]) -> Optional[_Recut]:
+    """Best result of the pattern search from the ``SEARCHED`` best ``starts``.
 
-    Only the ``SEARCHED`` patterns with the best starting placement are improved
-    by the pattern search, which is the slow part."""
+    The search is the slow part, so the other starts do not get one."""
+    ranked = sorted(starts, key=lambda c: -c.grade)  # stable: ties keep the row order
+    return max((_improved(mesh, c) for c in ranked[:SEARCHED]), key=lambda c: c.grade, default=None)
+
+
+def _best_star(mesh: _QuadPatches, patches: List[_Patch]) -> Optional[_Recut]:
+    """Best re-cut of any of ``patches`` with one new vertex."""
     starts: List[_Recut] = []
     for patch in patches:
         outline = mesh.outline(patch.loop)
-        for step, cells in enumerate(_STARS if kind == "star" else _PAIRS):
-            seeds = _star_seeds(outline) if kind == "star" else _pair_seeds(outline, step)
-            grade, sine, new_xy = _best_seed(outline, seeds, cells)
-            starts.append(_Recut(grade, sine, patch, cells, new_xy))
-    starts.sort(key=lambda c: -c.grade)  # stable: ties keep the row order
-    ends = [_improved(mesh, c) for c in starts[:SEARCHED]]
-    return max(ends, key=lambda c: c.grade, default=None)
+        ways, seeds = _stars(len(outline)), _star_seeds(outline)
+        fixed = np.broadcast_to(outline, (len(seeds),) + outline.shape)
+        cells_xy = np.concatenate([fixed, seeds], axis=1)[:, np.asarray(ways)]
+        grades, worst = _grade(cells_xy, _new_sides(ways, len(outline)), outline)
+        for w, k in enumerate(np.argmax(grades, axis=0)):
+            starts.append(_Recut(float(grades[k, w]), float(worst[k, w]), patch, ways[w], seeds[k]))
+    return _refined(mesh, starts)
 
 
-def _inset(mesh: _QuadPatches, patch: _Patch) -> _Recut:
-    """Re-cut of one quad with four new vertices.
+def _best_pair(mesh: _QuadPatches, patches: List[_Patch]) -> Optional[_Recut]:
+    """Best re-cut of any hexagon of ``patches`` with two new vertices."""
+    starts: List[_Recut] = []
+    for patch in patches:
+        outline = mesh.outline(patch.loop)
+        for step, cells in enumerate(_PAIRS):
+            grade, worst, new_xy = _best_seed(outline, _pair_seeds(outline, step), cells)
+            starts.append(_Recut(grade, worst, patch, cells, new_xy))
+    return _refined(mesh, starts)
+
+
+def _inset(mesh: _QuadPatches, patches: List[_Patch]) -> _Recut:
+    """Re-cut of one quad, the only one of ``patches``, with four new vertices.
 
     It exists for every quad with a straight or a reflex corner. The exception
     is an outline that crosses or touches itself (so also a quad with no area),
     or one so thin that no cut has every corner sine above ``FLAT_SINE``."""
+    (patch,) = patches
     outline = mesh.outline(patch.loop)
     notch = int(np.argmin(corner_sines(outline)))
-    grade, sine, new_xy = _best_seed(outline, _inset_seeds(outline, notch), _INSET)
-    return _improved(mesh, _Recut(grade, sine, patch, _INSET, new_xy))
+    grade, worst, new_xy = _best_seed(outline, _inset_seeds(outline, notch), _INSET)
+    return _improved(mesh, _Recut(grade, worst, patch, _INSET, new_xy))
 
 
-def _choose(mesh: _QuadPatches, r: int) -> Optional[Tuple[str, _Recut]]:
-    """The re-cut for bad quad ``r``: see ``SINE_LADDER`` for the rule."""
-    alone = _Patch((r,), list(mesh.rows[r]))
-    hexagons = list(mesh.grow(alone))
-    octagons: Dict[frozenset, _Patch] = {}
-    for h in hexagons:
-        for o in mesh.grow(h):
-            octagons.setdefault(frozenset(o.rows), o)
-    makers = (
-        ("two quads", lambda: _best_split(mesh, hexagons)),
-        ("three quads", lambda: _best_split(mesh, list(octagons.values()))),
-        ("one vertex", lambda: _best_placed(mesh, hexagons, "star")),
-        ("two vertices", lambda: _best_placed(mesh, hexagons, "pair")),
-        ("four vertices", lambda: _inset(mesh, alone)),
-    )
-    done: Dict[str, Optional[_Recut]] = {}
+def _patches_around(mesh: _QuadPatches, r: int) -> Callable[[int], List[_Patch]]:
+    """A function that gives the patches of ``size`` quads which hold quad ``r``."""
+
+    @lru_cache(maxsize=None)
+    def patches(size: int) -> List[_Patch]:
+        if size == 1:
+            return [_Patch((r,), list(mesh.rows[r]))]
+        found: Dict[frozenset, _Patch] = {}
+        for smaller in patches(size - 1):
+            for patch in mesh.grow(smaller):
+                found.setdefault(frozenset(patch.rows), patch)
+        return list(found.values())
+
+    return patches
+
+
+def _choose(mesh: _QuadPatches, r: int, above: float) -> Optional[Tuple[str, _Recut]]:
+    """The re-cut for quad ``r``: see ``SINE_LADDER`` for the rule.
+
+    ``above`` is the worst corner sine of the quad, 0 if it is not convex. The
+    re-cut reaches a step of the ladder that is higher than that."""
+    patches = _patches_around(mesh, r)
+    makers: List[Tuple[str, Callable[[_QuadPatches, List[_Patch]], Optional[_Recut]], int]] = [
+        *(("no vertex", _best_split, n) for n in range(2, SPLIT_QUADS + 1)),
+        *(("one vertex", _best_star, n) for n in range(2, STAR_QUADS + 1)),
+        ("two vertices", _best_pair, 2),
+        ("four vertices", _inset, 1),
+    ]
+    done: Dict[int, Optional[_Recut]] = {}
     for wanted in SINE_LADDER:
-        for kind, make in makers:
-            if kind not in done:
-                done[kind] = make()
-            cut = done[kind]
-            if cut is not None and cut.sine > wanted:
+        if wanted <= above:
+            break
+        for k, (kind, make, size) in enumerate(makers):
+            if above > VERY_LOW_SINE and kind != "no vertex":
+                break
+            if k not in done:
+                done[k] = make(mesh, patches(size))
+            cut = done[k]
+            if cut is not None and cut.worst > wanted:
                 return kind, cut
     return None
+
+
+def _recut_up_to(mesh: _QuadPatches, limit: float, recuts: Dict[str, int]) -> int:
+    """Re-cut the quads whose worst corner sine is at most ``limit``. A quad that
+    an earlier re-cut improved is left out. Returns the number of re-cuts."""
+
+    n = 0
+    sines = corner_sines(np.array(mesh.xy)[np.array(mesh.rows)]).min(axis=1)
+    for r in np.flatnonzero(sines <= limit):
+        sine = float(corner_sines(mesh.outline(mesh.rows[r])).min())
+        if sine > limit:
+            continue
+        chosen = _choose(mesh, int(r), sine if sine > FLAT_SINE else 0.0)
+        if chosen is not None:
+            kind, cut = chosen
+            recuts[kind] = recuts.get(kind, 0) + 1
+            mesh.apply(cut)
+            n += 1
+    return n
 
 
 def convexify_arrays(
     quads: np.ndarray, points: np.ndarray
 ) -> Tuple[np.ndarray, np.ndarray, ConvexifyReport]:
-    """Re-cut every quad that is not strictly convex.
+    """Re-cut every quad that is not strictly convex, then those that have a
+    corner sine up to ``LOW_SINE`` and a clearly better re-cut.
 
     Args:
         quads: ``(n, 4)`` vertex ids. Elements that are not quads are left out
@@ -420,37 +537,33 @@ def convexify_arrays(
     Returns:
         ``(quads, points, report)``. ``points`` starts with the input rows,
         unchanged; new vertices follow, with the mean depth of their patch.
-        Rows that were not re-cut keep their place and vertex order. With no
-        bad quad both arrays are returned as they came in.
+        Rows that were not re-cut keep their place and vertex order. When
+        nothing was re-cut both arrays are returned as they came in.
 
-    Each re-cut removes at least one bad quad and makes none, so the loop over
-    the bad rows ends after at most ``report.found`` re-cuts. Nothing depends on
-    hash order or on a random number, so equal input gives equal output.
+    Each re-cut removes at least one bad quad and makes none, so the first pass
+    ends after at most ``report.found`` re-cuts. The second pass visits each quad
+    once. Nothing depends on hash order or on a random number, so equal input
+    gives equal output.
     """
     quads = np.asarray(quads, dtype=int).reshape(-1, 4)
     points = np.asarray(points, dtype=float)
-    bad = nonconvex_rows(quads, points)
-    if not len(bad):
-        return quads, points, ConvexifyReport(0, 0, {}, 0)
+    found = len(nonconvex_rows(quads, points))
+    if not len(quads):
+        return quads, points, ConvexifyReport(0, 0, 0, {}, 0)
 
     mesh = _QuadPatches(quads, points)
     recuts: Dict[str, int] = {}
-    for r in (int(b) for b in bad):
-        if r in mesh.changed:
-            continue  # an earlier re-cut took this quad with it
-        chosen = _choose(mesh, r)
-        if chosen is None:
-            continue
-        kind, cut = chosen
-        recuts[kind] = recuts.get(kind, 0) + 1
-        mesh.apply(cut)
+    _recut_up_to(mesh, FLAT_SINE, recuts)
+    improved = _recut_up_to(mesh, LOW_SINE, recuts)
+    if not recuts:
+        return quads, points, ConvexifyReport(found, found, 0, {}, 0)
 
     new_vertices = len(mesh.xy) - mesh.n_given
     if new_vertices:
         points = np.vstack([points, np.hstack([mesh.xy[mesh.n_given:], mesh.depth[mesh.n_given:]])])
     out = mesh.table(quads)
     remaining = len(nonconvex_rows(out, points))
-    return out, points, ConvexifyReport(len(bad), remaining, recuts, new_vertices)
+    return out, points, ConvexifyReport(found, remaining, improved, recuts, new_vertices)
 
 
 def convexify_quads(mesh: CHILmesh, protected: Optional[Iterable[int]] = None) -> CHILmesh:
