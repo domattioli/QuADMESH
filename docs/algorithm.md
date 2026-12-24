@@ -147,7 +147,7 @@ A change counts only when it lowers a cost: the valence of the vertices, the sha
 
 Each cell gives the value without and with the pass, from `scripts/score_mesh_regularity.py --mode preserve`. `donut_domain` and `annulus_200pts` stay above 1.25 quads per half triangle, and the annulus keeps many short edges. Both domains are only a few elements wide, so most quads touch the boundary: each kept boundary edge needs a quad of its own, and a flat corner without a partner can only be opened with extra vertices. In the annulus 9.7 % of the input edges are already that short.
 
-The pass does not run with `preserve_boundary=False`, `fan_valence4=True`, `refuse_boundary_merge=True`, `max_outer_iter=0` or `do_post_process=False`, nor in `post_process_routine` alone. Apart from `preserve_boundary=False`, these options still keep every boundary vertex of the input.
+The pass runs only with `preserve_boundary=True`, and not together with `fan_valence4=True`, `refuse_boundary_merge=True`, `max_outer_iter=0` or `do_post_process=False`. `post_process_routine` alone does not run it either. With one of these options `preserve_boundary=True` still keeps every boundary vertex of the input.
 
 ## 5. Experimental fallback: global matching
 
