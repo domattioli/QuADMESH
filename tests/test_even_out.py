@@ -93,7 +93,7 @@ def test_pipeline_gives_no_overlap_where_many_edges_meet():
         (15, 4, 16), (4, 5, 16), (31, 32, 30), (19, 31, 30), (31, 19, 20), (11, 9, 8),
         (10, 9, 11), (9, 19, 8), (19, 9, 20), (21, 31, 20), (9, 21, 20), (21, 9, 10), (0, 12, 8)])
     assert defects(points, tris) == {}
-    out = run_pipeline(CHILmesh(tris, np.c_[points, np.zeros(len(points))]))
+    out = run_pipeline(CHILmesh(tris, np.c_[points, np.zeros(len(points))]), preserve_boundary=True)
     assert defects(out.points, out.connectivity_list, (points, tris)) == {}
 
 
@@ -633,7 +633,7 @@ def test_other_ways_do_not_use_the_pass(monkeypatch, options):
         raise AssertionError("called")
 
     monkeypatch.setattr(reg, "even_out", even_out)
-    run_pipeline(BUNDLED["donut"](), **options)
+    run_pipeline(BUNDLED["donut"](), **{"preserve_boundary": True, **options})
 
 
 def test_part_of_a_mesh_keeps_its_outline():

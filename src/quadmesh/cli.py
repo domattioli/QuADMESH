@@ -11,7 +11,7 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
-from .cleanup_boundary_quads import boundary_points, points_on_boundary
+from .cleanup_boundary_quads import boundary_points, count_lost_points
 from .create_quad_domain import create_quad_domain
 from .pipeline import InteriorTriangleError, run_pipeline
 from .share_hint import maybe_log_share_hint
@@ -101,11 +101,12 @@ def _boundary_report(mesh: CHILmesh, out: CHILmesh, polygon, preserve: bool) -> 
     """One line: how many boundary vertices of the input the output lacks."""
     before = boundary_points(create_quad_domain(mesh, polygon=polygon))
     n = len(before)
-    lost = n - int(points_on_boundary(out, before).sum())
+    lost = count_lost_points(out, before)
+    where = "input" if polygon is None else "selected part"
     if not lost:
-        return f"boundary: all {n} vertices of the input are kept"
+        return f"boundary: all {n} boundary vertices of the {where} are kept"
     hint = "" if preserve else "; --preserve-boundary keeps them all"
-    return f"boundary: {lost} of the {n} vertices of the input are lost{hint}"
+    return f"boundary: {lost} of the {n} boundary vertices of the {where} are lost{hint}"
 
 
 def main(argv=None) -> int:

@@ -12,14 +12,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
   | | Default | `preserve_boundary=True` |
   |---|---|---|
-  | Boundary vertices lost (of 11,802) | 314 (626 before this release) | 0 |
+  | Boundary vertices lost (of 11,802) | 314 (626 before these changes) | 0 |
   | Quads | 99,756 (97,307 before) | 80,122 |
   | Inner vertices with four quads | 78.7 % (80.6 % before) | 91.5 % |
   | Quads with quality below 0.2 | 11 (555 before) | 14 |
   | Quads that are not convex | 0 (385 before) | 0 |
   | Run time (before = 1) | about 1.2 | about 2.7 |
 
-  Sums over 30 meshes of the Valence registry with 152,791 triangles. "Before" is the development version of 2026-12-24 without these changes, in its default mode. Take the default for speed or to compare with the MATLAB code. Take `preserve_boundary=True` when the coast must stay exact or the quads should be more regular.
+  Sums over 30 meshes of the Valence registry with 152,791 triangles. "Before" is the development version of 2026-12-24 without these changes, in its default mode. Quality is the sine of the worst corner of a quad (1 for a rectangle). Take the default for speed or to stay closest to the MATLAB code. Take `preserve_boundary=True` when the coast must stay exact or the quads should be more regular.
 - **Run time.** Keeping the boundary takes about two to five times as long as the default: 7 s instead of 3 s for the 5,214 triangles of `Block_O`. It takes up to seven times as long where tiny triangles lie next to large ones: 13 minutes for a random mesh of this kind with 8,764 triangles.
 - **Recorded numbers.** The default output differs from 0.2.6. Measure element counts and quality numbers again.
 - **Input.** `tri2quad` and `run_pipeline` raise `ValueError` for a mesh that already holds quads. Version 0.2.6 read three vertices of each quad and returned half of the area without an error. In a table with four columns, write a triangle as `[a, b, c, a]` or `[a, b, c, c]`.

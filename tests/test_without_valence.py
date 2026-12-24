@@ -204,8 +204,8 @@ def test_quality_stats_and_report_agree_with_the_element_qualities():
     (["--no-post-process"], {"do_post_process": False}),
     (["--no-remove-edges"], {"can_remove_edges": False}),
     (["--refuse-boundary-merge"], {"refuse_boundary_merge": True}),
-    (["--preserve-boundary"], {}),
-    (["--no-preserve-boundary"], {"preserve_boundary": False}),
+    (["--preserve-boundary"], {"preserve_boundary": True}),
+    (["--no-preserve-boundary"], {}),
 ], ids=lambda v: v[0] if isinstance(v, list) and v else None)
 def test_each_command_line_option_reaches_the_pipeline(tmp_path, monkeypatch, flags, changed):
     """One option changes one argument, and the result is still written."""
@@ -221,6 +221,6 @@ def test_each_command_line_option_reaches_the_pipeline(tmp_path, monkeypatch, fl
     assert cli.main([str(src), "-o", str(out), *flags]) == 0
     default = {"n_smooth_iter": 3, "max_outer_iter": 5, "max_inner_iter": 5,
                "do_post_process": True, "can_remove_edges": True,
-               "refuse_boundary_merge": False, "preserve_boundary": True}
+               "refuse_boundary_merge": False, "preserve_boundary": False}
     assert {k: seen[k] for k in default} == {**default, **changed}
     assert CHILmesh.read_from_fort14(out).n_elems > 0
