@@ -11,9 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import compare_meshers as cm
 from mesh_measures import (
     choose,
+    faults,
     lost_points,
     measure,
     orient,
+    overlaps,
     reference,
     sicn_stats,
     signed_areas,
@@ -154,3 +156,18 @@ def test_timeout_kills_the_grandchild(tmp_path):
         cm.run_group([sys.executable, "-c", parent], None, 0.5)
     time.sleep(1.5)
     assert not mark.exists()
+
+
+def test_overlap_is_a_fault():
+    points, elements = grid(4)
+    ref = ref_of(SQUARE)
+    assert not overlaps(points, elements)
+    assert faults(points, elements, ref) == []
+    hole = np.delete(elements, 5, axis=0)
+    assert not overlaps(points, hole)
+    assert overlaps(points, np.vstack([elements, elements[5]]))  # one quad twice
+    # Limit of the rule: a second sheet on its own points is not seen.
+    two = np.vstack([points, points[elements[5]]])
+    extra = np.arange(len(points), len(two))
+    sheet = np.vstack([elements, extra])
+    assert not overlaps(two, sheet)

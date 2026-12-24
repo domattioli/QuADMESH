@@ -131,10 +131,41 @@ def outline_distance(points, elements, ref, samples=20):
                      segment_distance(along(*theirs), *mine).max()) / ref["diagonal"])
 
 
-def validity(points, elements, ref):
-    """0 folded elements and 0 lost corners."""
+def overlaps(points, elements, tolerance=1e-9):
+    """True when the mesh is not conforming.
+
+    An edge is used twice in one direction, or the element areas do not add up to
+    the area inside the mesh's own boundary loops (relative ``tolerance``).
+    """
+    elements = orient(points, elements)[0]
+    seen = set()
+    for row in elements.tolist():
+        v = [i for i in row if i >= 0]
+        for edge in zip(v, v[1:] + v[:1]):
+            if edge in seen:
+                return True
+            seen.add(edge)
+    centred = points - points.mean(0)
+    a, b = boundary_edges(elements).T
+    inside = 0.5 * (centred[a, 0] * centred[b, 1] - centred[a, 1] * centred[b, 0]).sum()
+    total = np.abs(signed_areas(centred, elements)).sum()
+    return bool(abs(total - inside) > tolerance * total)
+
+
+def faults(points, elements, ref):
+    """What makes a mesh not valid, one word for each fault."""
     elements, folded = orient(points, elements)
-    return folded == 0 and lost_points(ref["corners"], points, elements, ref["tolerance"]) == 0
+    found = {
+        "corners lost": lost_points(ref["corners"], points, elements, ref["tolerance"]) > 0,
+        "folded": folded > 0,
+        "overlap": overlaps(points, elements),
+    }
+    return [name for name, present in found.items() if present]
+
+
+def validity(points, elements, ref):
+    """No fault: no lost corner, no folded element, no overlap."""
+    return not faults(points, elements, ref)
 
 
 def choose(trials, target):

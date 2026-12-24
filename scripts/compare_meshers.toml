@@ -36,7 +36,7 @@ east_coast_simplify = 0.1   # thins the 2000 outline points before meshing (degr
 coast_fallback = [0.16, 0.10, 5]   # arguments of coast() in tests/test_without_valence.py
 
 [quadmesh]
-method = "quadmesh+"     # run_pipeline defaults; row 3 adds preserve_boundary=True
+method = "quadmesh+"     # run_pipeline defaults; row "QuADMESH preserve_boundary" adds preserve_boundary=True
 
 [gmsh_blossom]
 algorithm = 8            # Frontal-Delaunay for quads

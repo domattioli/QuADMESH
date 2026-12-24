@@ -12,6 +12,7 @@ import ast
 import json
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from pathlib import Path
 import numpy as np
 from mesh_measures import (
     choose,
+    faults,
     kind_of,
     measure,
     orient,
@@ -68,7 +70,7 @@ COLUMNS = [
     ("seconds_with_input", "with triangle input time", ".3f", None),
     ("status", "status", "s", None),
 ]
-NO_VALID = "no size without folds or lost corners"
+NO_VALID = "no size without a fault"
 
 
 def coast_outline():
@@ -230,6 +232,7 @@ def score(runner, points, elements, ref, target, triangles=False):
     """Measures of one mesh. A failing measure says so; it is not the tool's failure."""
     try:
         result = measure(points, elements, ref, triangles)
+        found = faults(points, elements, ref)
         oriented = orient(points, elements)[0]
         meta = runner("sicn", None, arrays={"points": points, "elements": oriented})[2]
         rated = kind_of(oriented, triangles)
@@ -237,8 +240,7 @@ def score(runner, points, elements, ref, target, triangles=False):
                                  signed_areas(points, oriented)[rated]))
     except Exception as exc:  # noqa: BLE001
         return {"status": "not measured", "reason": str(exc)}
-    valid = result["folded"] == 0 and result["corners_lost"] == 0
-    result["status"] = "ok" if valid else "folds or lost corners"
+    result["status"] = ", ".join(found) or "ok"
     count = f"{result['elements']}"
     if target:
         mark = " (over 10 % off)" if abs(result["elements"] - target) > 0.1 * target else ""
@@ -275,8 +277,8 @@ def compare(name, runner, cfg):
             result["table1"][row] = result["table2"][row] = failed
             continue
         first = score(runner, out_points, out_elements, ref, target)
-        if searched and first["status"] == "folds or lost corners":
-            first["status"] = NO_VALID
+        if searched and first["status"] not in ("ok", "not measured"):
+            note = {**note, "search": NO_VALID}
         first.update(seconds=seconds, note=note)
         if takes_triangles and admesh_seconds is not None:
             first["seconds_with_input"] = seconds + admesh_seconds
@@ -341,7 +343,23 @@ HOW_TO_READ = """\
 - Table 2 seconds: the optimizer only, timed once.
 - QuADMESH and `Gmsh Blossom, same triangles` are not tuned to an element count.
 - The other rows search one size factor for input triangles / 2 elements. Only sizes
-  without folded elements and lost corners count; if there is none, the status says so."""
+  without a fault count; if there is none, the note says so.
+- Status: `corners lost`, `folded`, or `overlap` (an edge used twice in one direction,
+  or element areas that do not add up to the area inside the mesh's own boundary).
+  A row can have more than one.
+- The sentences under each table compare all measured quad rows, also rows with a fault.
+- Curved outlines: every input point where the outline bends is a corner. That stops
+  direct tools from coarsening the boundary on `donut` and on the annulus meshes, so rows
+  more than 10 % off the target there are a result of this rule, not a fault of the tool.
+  The default mode of QuADMESH loses corners on curved outlines by design.
+
+## History of the method
+
+- A second reader found fairness faults, corrected before any full run: the Gmsh node
+  moves were off, the element count search accepted broken meshes, every outline point
+  was forced on Gmsh, and SICN had no sign for folded elements.
+- Trials used `unit_disk`, `notched_rectangle` and `donut` only.
+- ADMESH is version 1.2.0 of the PyPI package `admesh2d`."""
 
 
 def report(data):
@@ -373,6 +391,11 @@ def report(data):
             if after:
                 lines.append(f"- {row}, optimizer: {after.get('reason') or after.get('note')}")
     return "\n".join(lines) + "\n"
+
+
+def scrub(text):
+    """Result files hold no paths of the machine that made them."""
+    return re.sub(r"/(tmp|home|root|usr|var)/[^\s\"'\\:,)]*", "<path>", text)
 
 
 def machine(args):
@@ -418,8 +441,9 @@ def main():
         runner = Runner(cfg, args, tmp)
         for name in names:
             data["meshes"][name] = compare(name, runner, cfg)
-            (args.out / "mesher-comparison.json").write_text(json.dumps(data, indent=1) + "\n")
-            (args.out / "mesher-comparison.md").write_text(report(data))
+            (args.out / "mesher-comparison.json").write_text(
+                scrub(json.dumps(data, indent=1)) + "\n")
+            (args.out / "mesher-comparison.md").write_text(scrub(report(data)))
 
 
 if __name__ == "__main__":
