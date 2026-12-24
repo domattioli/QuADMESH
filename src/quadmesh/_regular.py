@@ -41,6 +41,8 @@ RELAX_SWEEPS = 5
 PATCH_QUADS = 4
 RECUTS_TRIED = 8
 CLOSED_TRIED = 3
+EVEN_TRIED = 8
+STOP = 0
 STAR_CORNERS = 10
 # Longest walk along the outline, and the cost that it may run up on the way.
 WALK = 8
@@ -574,6 +576,8 @@ def _recuts(net: QuadNet, v: int, best: Optional[_Change], least: float) -> Opti
         p, i = divmod(at - int(start[g]), len(ways.cells))
         rows, loop, _ = group[p]
         n, value = len(loop), float(gain[at])
+        if value <= 0 and tried >= EVEN_TRIED or STOP and best is not None and value <= best.gain:
+            break
         if value == 0 and ways.sets[i] == {frozenset(loop.index(w) for w in net.rows[r]) for r in rows}:
             continue  # the quads as they are
         key = (rows, i, value, least)
@@ -624,7 +628,9 @@ def _best_step(net: QuadNet, v: int, least: float = 1e-6) -> Optional[_Change]:
     for r in sorted(net.at[v]):
         a, b, c, d = net.rows[r]
         closed += [(net.closing(a, c, b, d), r, (a, c)), (net.closing(b, d, a, c), r, (b, d))]
-    for _, _, pair in sorted(closed)[:CLOSED_TRIED]:
+    for value, _, pair in sorted(closed)[:CLOSED_TRIED]:
+        if STOP and best is not None and -value <= best.gain:
+            break
         best = net.merge([pair], least if best is None else best.gain) or best
     for dead, rows, new in _opens(net, v):
         best = net.attempt(dead, rows, new, least if best is None else best.gain) or best
