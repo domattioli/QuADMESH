@@ -107,17 +107,27 @@ def test_padded_triangle_rows_are_accepted(pad):
     assert np.array_equal(got.points, want.points)
 
 
-@pytest.mark.parametrize("columns", [(0, 1, 2, -1), (-1, 0, 1, 2), (0, 0, 1, 2), (0, 1, 1, 2)])
+@pytest.mark.parametrize("columns", [
+    (0, 1, 2, -1), (-1, 0, 1, 2), (0, 0, 1, 2), (0, 1, 1, 2), (0, 1, 0, 2), (0, 1, 2, 1)])
 @pytest.mark.parametrize("compute_layers", [True, False])
 def test_other_padding_is_refused(columns, compute_layers):
     """CHILmesh reads a row with -1 as a quad, and the output was a mesh with
     folded quads and several times the area. A vertex repeated in the first
-    three columns ended in "tri2quad produced empty mesh" or StopIteration."""
+    three columns ended in "tri2quad produced empty mesh" or StopIteration. From
+    ``[a, b, c, b]`` CHILmesh builds no edge c-a, and interior triangles stayed."""
     mesh = _load("donut_domain.fort.14")
     tris = np.c_[np.asarray(mesh.connectivity_list)[:, :3], np.full(mesh.n_elems, -1)]
     padded = CHILmesh(tris[:, columns], np.asarray(mesh.points), compute_layers=compute_layers)
     with pytest.raises(ValueError, match=r"Repeat a vertex .* three columns"):
         tri2quad(padded)
+
+
+def test_one_wrongly_padded_row_is_refused():
+    mesh = _load("donut_domain.fort.14")
+    rows = np.asarray(mesh.connectivity_list)[:, [0, 1, 2, 0]]
+    rows[7, 3] = rows[7, 1]
+    with pytest.raises(ValueError, match=r"^1 triangle row.*the first is row 7: "):
+        tri2quad(CHILmesh(rows, np.asarray(mesh.points)))
 
 
 @pytest.mark.parametrize("name", sorted(REFERENCE))
