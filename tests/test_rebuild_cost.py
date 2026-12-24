@@ -223,14 +223,13 @@ def test_public_rebuilders_return_layers(step):
     _assert_fresh_layers(out)
 
 
-def test_no_collapse_possible_still_returns_complete_mesh():
-    """Every candidate collapse is pinned: the rebuilt mesh has all its
-    vertices, so no later step completes it."""
+def test_refused_collapse_does_not_rebuild(work):
+    """Every candidate collapse is pinned, so the pass has nothing to do: it
+    returns the mesh it got instead of an equal one that was built again."""
     mesh = _with_flat_boundary_quad()
-    out = cleanup_boundary_quads(mesh, protected_points=mesh.points[:, :2])
-    assert out.n_elems == mesh.n_elems
-    _assert_fresh_layers(out)
-    assert out.find_element(out.centroids[0, :2]) == 0
+    work.peels = work.vertices = 0
+    assert cleanup_boundary_quads(mesh, protected_points=mesh.points[:, :2]) is mesh
+    assert work.peels == work.vertices == 0
 
 
 def test_repair_after_post_process_returns_fresh_layers(work):
