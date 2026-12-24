@@ -82,8 +82,9 @@ def creates_fold(
 
 
 def _angle_deg(p_corner: np.ndarray, p_a: np.ndarray, p_b: np.ndarray) -> float:
-    va = np.asarray(p_a, dtype=float) - p_corner
-    vb = np.asarray(p_b, dtype=float) - p_corner
+    """Angle at ``p_corner`` in the plane, 0 to 180 degrees. Depth is ignored."""
+    va = np.asarray(p_a, dtype=float)[:2] - np.asarray(p_corner, dtype=float)[:2]
+    vb = np.asarray(p_b, dtype=float)[:2] - np.asarray(p_corner, dtype=float)[:2]
     na, nb = np.linalg.norm(va), np.linalg.norm(vb)
     if na == 0 or nb == 0:
         return 0.0

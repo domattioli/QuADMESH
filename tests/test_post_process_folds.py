@@ -342,3 +342,17 @@ def test_zero_outer_iterations_only_smooths():
     raw = tri2quad(_square(0))
     out = post_process_routine(raw, max_outer_iter=0)
     assert np.array_equal(out.connectivity_list, raw.connectivity_list)
+
+
+@pytest.mark.parametrize("options", [{}, {"preserve_boundary": True}], ids=["default", "preserve"])
+def test_water_depth_does_not_change_the_mesh(options):
+    """The third coordinate is a depth. The test for a domain corner measured
+    its angle in space, so a rough bed turned flat boundary vertices into
+    corners and the flat quads stayed."""
+    flat = _bundled("donut_domain.fort.14")
+    rough = _bundled("donut_domain.fort.14")
+    flat.points[:, 2] = 0.0
+    rough.points[:, 2] = 50.0 * np.random.default_rng(0).random(rough.n_verts)
+    a, b = run_pipeline(flat, **options), run_pipeline(rough, **options)
+    assert np.array_equal(a.connectivity_list, b.connectivity_list)
+    assert np.allclose(a.points[:, :2], b.points[:, :2], rtol=0, atol=1e-9)
