@@ -15,6 +15,7 @@ tried (``_merge_options``).
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 
@@ -173,20 +174,41 @@ def boundary_points(mesh: CHILmesh) -> np.ndarray:
     return np.asarray(mesh.points)[idx, :2].copy()
 
 
-def _protected_mask(mesh: CHILmesh, protected_points) -> np.ndarray:
-    """Boolean mask over ``mesh`` vertices that coincide with a protected point."""
-    mask = np.zeros(mesh.n_verts, dtype=bool)
-    if protected_points is None or len(protected_points) == 0:
-        return mask
+def vertices_at(mesh: CHILmesh, points) -> tuple[np.ndarray, np.ndarray]:
+    """Which vertices of ``mesh`` lie at which of the ``(n, 2)`` ``points``.
+
+    Returns ``(vertex_mask, point_mask)``: vertices at one of the points, and
+    points that have a vertex. The tolerance is 1e-9 of the size of the mesh plus
+    the rounding error of its coordinates, so a mesh in map coordinates (offsets
+    of 1e6) matches the same way as one at the origin.
+    """
     from scipy.spatial import cKDTree
 
-    pts = np.asarray(mesh.points)[:, :2]
-    prot = np.asarray(protected_points, dtype=float)[:, :2]
-    span = np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))
-    d, _ = cKDTree(pts).query(prot, distance_upper_bound=1e-9 * span + 1e-300)
-    hit = np.isfinite(d)
-    _, j = cKDTree(pts).query(prot[hit])
-    mask[j] = True
+    pts = np.asarray(mesh.points, dtype=float)[:, :2]
+    wanted = np.atleast_2d(np.asarray(points, dtype=float))[:, :2]
+    span = float(np.linalg.norm(np.ptp(pts, axis=0)))
+    tol = 1e-9 * span + 4.0 * np.finfo(float).eps * float(np.abs(pts).max())
+    hits = cKDTree(pts).query_ball_point(wanted, tol)
+    vertex_mask = np.zeros(len(pts), dtype=bool)
+    vertex_mask[[v for hit in hits for v in hit]] = True
+    return vertex_mask, np.array([bool(hit) for hit in hits], dtype=bool)
+
+
+def _protected_mask(mesh: CHILmesh, protected_points) -> np.ndarray:
+    """Boolean mask over ``mesh`` vertices that coincide with a protected point.
+
+    Warns when a point matches no vertex, because nothing is kept there.
+    """
+    if protected_points is None or len(protected_points) == 0:
+        return np.zeros(mesh.n_verts, dtype=bool)
+    mask, found = vertices_at(mesh, protected_points)
+    if not found.all():
+        lost = np.atleast_2d(np.asarray(protected_points, dtype=float))[~found, :2]
+        warnings.warn(
+            f"{len(lost)} of {len(found)} protected points match no mesh vertex and "
+            f"protect nothing; the first is {lost[0].tolist()}",
+            RuntimeWarning, stacklevel=3,
+        )
     return mask
 
 

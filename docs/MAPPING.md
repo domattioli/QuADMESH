@@ -19,15 +19,15 @@ Port status. v0.5 (faithful-port milestone M2).
 | `04_Remove_Triangles/edgeInsertion.m` | `_tri_removal.SweepContext.vertex_split` (live); `_tri_removal.edge_insertion` (stand-alone helper, not on the live path) | done on the live path: CASE 2 re-triangulates iLayer-1 as two fans plus one bridge, tElemID is split on diagonal 2-4, OE/IE/OV/IV follow L150-L234; differences in the table below |
 | `04_Remove_Triangles/edgeBisection.m` | `_tri_removal.SweepContext.bisect` (live); `_tri_removal.edge_bisection` (stand-alone helper) | done on the live path: opposite triangle split (L78-L80), tElemID split in Domain (L83-L88), OV/IV update (L89-L90) |
 | `04_Remove_Triangles/edgeRemoval.m` | `_tri_removal.edge_removal` (stand-alone helper) | not on the live path: the sweep bisects instead of collapsing (port_check items 46, 62) |
-| `05_Post-Process_Routine/PostProcessRoutine.m` | `post_process.post_process_routine` | done |
+| `05_Post-Process_Routine/PostProcessRoutine.m` | `post_process.post_process_routine` | done, with three Python additions. (1) The boundary cleanup repeats until it removes nothing, also after smoothing, on quad-only meshes as in MATLAB. (2) A last step (`_low_quads.py`) moves interior vertices one at a time where a corner is still bad, and cuts the patch around a quad under scaled Jacobian 0.2 again. (3) No step makes an element non-convex or lowers the worst corner of the mesh |
 | `05_Post-Process_Routine/plotQualityProgress.m` | `quality_report.compute_quality_stats` + `format_quality_report` | done (stats; plot skipped) |
-| `06_Cleanup_Boundary_Quads/CleanupBoundaryQuads_v2.m` | `cleanup_boundary_quads` | done (collapse MATLAB-aligned: side verts -> corner; shift: Python-only) |
+| `06_Cleanup_Boundary_Quads/CleanupBoundaryQuads_v2.m` | `cleanup_boundary_quads` | done. The collapse is MATLAB's (side vertices onto the flat corner), but guarded, and two other collapses are tried where it is refused; see the [collapse note](#collapse-alignment-note). The shift mode is Python-only and moves a vertex only when that folds nothing; a flat corner always folds, so it leaves such quads alone |
 | `06_Cleanup_Boundary_Quads/TruncateBoundaryQuads.m` | - | skip (legacy) |
 | `07_Doublet_Collapse/DoubletCollapse.m` | `doublet_collapse.doublet_collapse` | done (removes interior valence-2 doublets only; the `DoubletCollapse.m` header says it "collapses all concave quads", which overstates it, because its code targets interior valence-2 vertices only). No quality guard is needed: the joined quad can have a reflex corner, but the pair it replaces always held a corner of at least 180 degrees, so the number of bad elements never grows. Triangles are recognised by their distinct vertices (`_rows.py`), because CHILmesh stores them as `[a,b,c,a]` (#138) |
 | `08_Quad_Vertex_Merge/QuadVertexMerge.m` | - | skip (legacy) |
 | `08_Quad_Vertex_Merge/QuadVertexMerge_v2.m` | `quad_vertex_merge.quad_vertex_merge` | done, with a quality guard that MATLAB does not have (#144). MATLAB merges in index order and keeps the joined vertex at the first corner, which can fold a neighbour. Python places the vertex where the worst corner of its elements is best, skips a merge that would leave an element not strictly convex or poorer than both scaled Jacobian 0.2 and the worst element before, applies competing merges best result first, and collapses a doublet that the merge itself creates |
 | `10_Remove_Unused_Vertices/RemoveUnusedVertices.m` | `remove_unused.remove_unused_vertices` | done |
-| `11_FEM_Smoothing/FEMSmooth.m` | `post_process.fem_smoother` | done |
+| `11_FEM_Smoothing/FEMSmooth.m` | `post_process.fem_smoother` | done, with a guard that MATLAB does not have: vertices whose full move would fold an element or lower the worst corner of the mesh move less (`_safe_step`). Boundary vertices keep their exact coordinates |
 | `11_FEM_Smoothing/MCSmooth.m` | - | not ported (boundary-layer MCSmooth half never implemented) |
 | `11_FEM_Smoothing/twoPartSmoother.m` | `post_process.fem_smoother` | done (FEM half only; `two_part_smoother` stays as a deprecated alias; MCSmooth half absent) |
 | `11_FEM_Smoothing/extdom_edges2.m` | `chilmesh.boundary_edges()` | done via chilmesh |
@@ -57,7 +57,23 @@ MATLAB `subroutineCleanupBoundaryQuads`:
 - side1 = `verts[(ci-1)%4]`, side2 = `verts[(ci+1)%4]`; both are remapped to corner everywhere.
 - Bad quad deleted. Two vertices removed per pass.
 
-Python (v0.2+) is MATLAB-aligned.
+Python does the same collapse, with these differences:
+- It is skipped when it would make a neighbour non-convex, make an element
+  poorer than both scaled Jacobian 0.2 and the worst element there before, lower
+  the worst corner of the mesh, delete a protected vertex, or pinch the boundary.
+  MATLAB has no check.
+- A boundary vertex where the outline turns (angle of 134 degrees or less) is a
+  domain corner and stays. When one side vertex is such a corner, all three
+  vertices are merged onto it.
+- It is skipped when the outline would move by more than 0.2 of the mean element
+  area around the quad (`MAX_OUTLINE_CHANGE`).
+- Where the collapse above is refused, the opposing vertex is merged onto the
+  flat corner instead, if it is an interior vertex and the worst corner gets
+  better. No boundary vertex is lost.
+- Angles are measured in the plane. Depth plays no part.
+
+`tri2quad` cuts flat boundary quads again before this step (`convexify.py`), so
+the collapse now runs on far fewer quads than in MATLAB.
 
 ## Version history
 
@@ -209,13 +225,13 @@ edgeInsertion.m:L225-L234).
 | 63 | edgeRemoval.m:L29 | Not reached; `edge_removal` does not touch OE{1}. | deliberate |
 | 64 | Tri2QuadRoutine.m:L52-L53 | Padding is [v1 v2 v3 v3]; in polygon mode the unselected triangles are not appended. | documented, not fixed |
 | 67 | PostProcessRoutine.m:L32-L47 | Inner loop capped at `max_inner_iter=5`. | deliberate |
-| 69 | PostProcessRoutine.m:L56-L63 | Outer loop continues if the inner loop or CBQ reduced the count (MATLAB: CBQ only); capped at 5. | documented, not fixed |
-| 70 | PostProcessRoutine.m:L67-L76 | On an exception the points are reverted and the loop stops; MCSmooth not run. | deliberate |
+| 69 | PostProcessRoutine.m:L56-L63 | Outer loop continues if the inner loop or CBQ reduced the count (MATLAB: CBQ only); capped at 5. CBQ itself has no cap: it repeats until it removes nothing. | deliberate |
+| 70 | PostProcessRoutine.m:L67-L76 | On an exception the points are reverted, the loop stops and a RuntimeWarning says so; MCSmooth not run. | deliberate |
 | 77 | QuadVertexMerge_v2.m:L14-L32 | One pass per call; repetition comes from the capped inner loop. | deliberate |
-| 79 | CleanupBoundaryQuads_v2.m:L85-L96 | `len(on_bdy) < 2` lets 3-boundary-edge quads through when two are adjacent. | documented, not fixed |
+| 79 | CleanupBoundaryQuads_v2.m:L85-L96 | A quad with three boundary edges is a candidate at each corner between two of them (MATLAB skips it). The guard keeps the domain corners. | deliberate |
 | 80 | CleanupBoundaryQuads_v2.m:L106-L108 | Threshold > 134.0 deg, not > 135.00. | documented, not fixed |
-| 81 | CleanupBoundaryQuads_v2.m:L119-L129 | Used-check covers elements around all 4 quad vertices (stricter). | documented, not fixed |
-| 82 | CleanupBoundaryQuads_v2.m:L238-L245 | Collapse skipped when it would bowtie a neighbour or move a protected vertex. | deliberate |
+| 81 | CleanupBoundaryQuads_v2.m:L119-L129 | Used-check covers elements around all 4 quad vertices (stricter). Only an applied collapse claims them; a refused one blocks nothing. | deliberate |
+| 82 | CleanupBoundaryQuads_v2.m:L238-L245 | Collapse skipped when it would fold a neighbour, lower the worst corner of the mesh, or delete a domain corner or protected vertex; see the collapse note. | deliberate |
 | 85 | FEMSmooth.m:L20-L29 | Quads use a Q4 bilinear Laplacian, not MATLAB's ke{2} = {D, Q, O, Q'} with mu = 1. | documented, not fixed |
 | 86 | MCSmooth.m:L31, L69-L73 | MCSmooth not ported. | documented, not fixed |
 | 87 | MCSmooth.m:L155-L167 | MCSmooth not ported. | documented, not fixed |

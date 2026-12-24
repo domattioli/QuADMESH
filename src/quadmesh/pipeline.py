@@ -116,7 +116,7 @@ def run_pipeline(
     """
     protected = None
     if preserve_boundary:
-        from .cleanup_boundary_quads import boundary_points
+        from .cleanup_boundary_quads import boundary_points, vertices_at
         protected = boundary_points(mesh)
     domain = create_quad_domain(mesh, polygon=polygon)
     quad = tri2quad_routine(
@@ -124,6 +124,9 @@ def run_pipeline(
         refuse_boundary_merge=refuse_boundary_merge,
         fan_valence4=fan_valence4,
     )
+    if protected is not None and polygon is not None:
+        # The part inside the polygon has only some of the boundary vertices.
+        protected = protected[vertices_at(quad, protected)[1]]
     if do_post_process:
         quad = post_process_routine(
             quad,
