@@ -23,6 +23,7 @@ Every departure from MATLAB is listed in docs/MAPPING.md. The module-level
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -515,8 +516,8 @@ class SweepContext:
     Classification uses the live connectivity (``domain.connectivity_list``
     rows plus ``work.quads``), not the parent's adjacency tables, because the
     sweep appends rows and vertices as it goes. ``sync`` rebuilds the parent's
-    adjacency at each layer start so ``identify_edges_in_layer`` sees the
-    current mesh.
+    adjacency around the next layer at each layer start so
+    ``identify_edges_in_layer`` sees the current mesh.
     """
 
     MAX_FAN = 64
@@ -555,6 +556,12 @@ class SweepContext:
         self.insert_failed: List[int] = []
         self.layer_idx = nl - 1
         self.dirty = False
+        # Row table with room to grow: ``domain.connectivity_list`` is a view of
+        # its first rows once the sweep has appended one (``_append_tri``).
+        self._rows = np.empty((0, cl.shape[1]), dtype=cl.dtype)
+        self._ring_sets: Dict[int, Set[int]] = {}  # see ``_ring_verts``
+        self._retired: Set[int] = set()  # consumed rows that ``sync`` has seen
+        self._adj_layer: Optional[int] = None  # None: the input's own adjacency
         # #133 valence-4 fan (opt-in). fan_tris maps each fan node to its live
         # triangles. fan_rows is their union, fan_forbid the row pairs inside
         # one fan (they must not merge), and unroutable the rows of the current
@@ -666,14 +673,18 @@ class SweepContext:
             self.v2t.setdefault(int(v), set()).add(r)
 
     def _append_tri(self, verts: List[int]) -> int:
-        """Append a triangle row (padded convention); returns its row id."""
+        """Append a triangle row (padded convention); returns its row id.
+
+        The table grows by half when it is full, so the rows copied over a whole
+        sweep stay proportional to the mesh. Copying the table for each new row
+        is quadratic (#137)."""
         cl = self.domain.connectivity_list
-        add = np.zeros((1, cl.shape[1]), dtype=cl.dtype)
-        add[0, :3] = verts
-        if cl.shape[1] > 3:
-            add[0, 3:] = verts[-1]
         nid = cl.shape[0]
-        self.domain.connectivity_list = np.vstack([cl, add])
+        if cl.base is not self._rows or nid == len(self._rows):
+            self._rows = np.zeros((nid + nid // 2 + 16, cl.shape[1]), dtype=cl.dtype)
+            self._rows[:nid] = cl
+        self.domain.connectivity_list = self._rows[: nid + 1]
+        self._set_row(nid, verts)
         for v in verts:
             self.v2t.setdefault(int(v), set()).add(nid)
         return nid
@@ -682,6 +693,17 @@ class SweepContext:
         if 0 <= li < len(self.layers.get(key, [])):
             self.layers[key][li] = np.append(
                 self.layers[key][li], np.asarray(list(ids), dtype=int))
+            if key == "OV" and li in self._ring_sets:
+                self._ring_sets[li].update(ids)
+
+    def _ring_verts(self, li: int) -> Set[int]:
+        """Vertices on the outer ring of layer ``li``, for membership tests.
+
+        Kept between calls: every vertex split asks, and a new set each time
+        costs the ring length per split, quadratic on a long ring (#137)."""
+        if li not in self._ring_sets:
+            self._ring_sets[li] = set(self.layers["OV"][li].tolist())
+        return self._ring_sets[li]
 
     def _list_drop(self, key: str, li: int, ids) -> None:
         if 0 <= li < len(self.layers.get(key, [])):
@@ -751,24 +773,64 @@ class SweepContext:
 
     def sync(self) -> None:
         """Make the parent CHILmesh match the working mesh (points, rows,
-        adjacency) so per-layer identification sees the current topology.
+        adjacency) so identification of layer ``layer_idx`` sees the current
+        topology. The adjacency covers that layer only (``_layer_adjacency``).
 
         Consumed rows (merged pairs and the Domain halves of closed leftover
         triangles) are retired here. MATLAB keeps them in Domain, but the
         port's processed layers live in ``work.quads`` only, and a vertex
         split rewrites just the live elements (see MAPPING.md)."""
-        if not self.dirty:
-            return
-        d = self.domain
-        self.work.flush_points_to_domain(d)
-        cl = d.connectivity_list
-        for r in self.consumed:
-            if r not in self.refused and r < cl.shape[0] and cl[r].any():
+        if self.dirty:
+            d = self.domain
+            self.work.flush_points_to_domain(d)
+            fresh = self.consumed - self._retired
+            for r in fresh - self.refused:
                 self.retire_tri(r)
-        d.n_verts = d.points.shape[0]
-        d.n_elems = d.connectivity_list.shape[0]
-        d._build_adjacencies(validate=False)
-        self.dirty = False
+            self._retired |= fresh
+            d.n_verts = d.points.shape[0]
+            d.n_elems = d.connectivity_list.shape[0]
+            self.dirty = False
+        elif self._adj_layer in (None, self.layer_idx):
+            return
+        self._layer_adjacency()
+
+    def _layer_adjacency(self) -> None:
+        """Set ``domain.adjacencies`` for the elements around the current layer.
+
+        Identification reads the parent's edge tables for one thing: the paths
+        along the layer's outer vertices (``chilmesh.layer_paths``). They need
+        the edges of the layer's elements, and depend on the order of the edge
+        ids. That order is the first encounter in the row table, so it is the
+        same in a table of only the layer's rows and the rows that touch its
+        outer vertices, taken in increasing order. Rebuilding the tables of the
+        whole mesh for each layer costs layers * elements (#137).
+
+        The three edge tables keep parent row and vertex ids. Rows further away
+        have no edges, and the per-vertex tables are left out."""
+        d, li = self.domain, self.layer_idx
+        lay = [self.layers[k][li] for k in ("OE", "IE")]
+        ring = self.layers["OV"][li].tolist()
+        rows = np.unique(np.concatenate(
+            lay + [np.fromiter(self.v2t.get(v, ()), dtype=int) for v in ring]))
+        conn = d.connectivity_list[rows]
+        if not conn.any():
+            return  # no layer, or all of its rows are retired: nothing to identify
+        verts = np.unique(conn)
+        part = copy.copy(d)
+        part.connectivity_list = np.searchsorted(verts, conn)
+        part.n_verts, part.n_elems = len(verts), len(rows)
+        part._build_adjacencies(validate=False)
+        adj = part.adjacencies
+        e2e = adj["Edge2Elem"]
+        elem2edge = np.zeros(d.connectivity_list.shape, dtype=int)
+        elem2edge[rows] = adj["Elem2Edge"]
+        d.adjacencies = {
+            "Edge2Vert": verts[adj["Edge2Vert"]],
+            "Edge2Elem": np.where(e2e >= 0, rows[e2e], -1),
+            "Elem2Edge": elem2edge,
+        }
+        d.n_edges = part.n_edges
+        self._adj_layer = li
 
     # -- valence choice (operator ruling 2026-10-26) ------------------------------
 
@@ -1387,7 +1449,7 @@ class SweepContext:
                 if s_li == 0:
                     ov = self.dom_bdy_verts
                 else:
-                    ov = set(int(v) for v in self.layers["OV"][s_li].tolist())
+                    ov = self._ring_verts(s_li)
                 for sw in range(1, k + 1):
                     if w[sw] in self.fan_tris:
                         continue  # the bridge would add a triangle at a fan node
@@ -1510,9 +1572,7 @@ class SweepContext:
         else:
             rows, _ = sector
             li = self.elem_layer.get(rows[0], (self.layer_idx - 1,))[0]
-            oe_set = set(self.layers["OE"][li].tolist()) if li < len(self.layers["OE"]) else set()
-            old = ([t for t in sorted(rows) if t in oe_set]
-                   + [t for t in sorted(rows) if t not in oe_set])
+            old = sorted(rows, key=lambda t: (self.elem_layer.get(t) != (li, "OE"), t))
             self._list_drop("OE", li, old)
             self._list_drop("IE", li, old)
             new = [[n if v == self._NEW else v for v in tri] for tri in plan["new"]]
@@ -1653,8 +1713,7 @@ class SweepContext:
                 k = len(rows)
                 sw_matlab = (k + 3) // 2 - 1  # switchVertID - 1 (L180)
                 s_li = self.elem_layer.get(rows[0], (self.layer_idx - 1,))[0]
-                ov = (self.dom_bdy_verts if s_li == 0 else
-                      set(int(v) for v in self.layers["OV"][s_li].tolist()))
+                ov = self.dom_bdy_verts if s_li == 0 else self._ring_verts(s_li)
                 for sw in range(1, k + 1):
                     if w[sw] in self.fan_tris:
                         continue  # the bridge would add a triangle at a fan node
