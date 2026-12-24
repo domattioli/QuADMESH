@@ -121,9 +121,31 @@ Point insertion runs only on the `"layered"` path and only on triangles that are
 | Boundary-layer index | the boundary layer is matched last, OE before IE; `removeTrianglesFun.m:12` tests `iLayer == 1` | layer 0 is the boundary layer for the matcher, leftover routing and `_layer_priority` | `tri2quad.py:668`, `:926`, `:949` | same |
 | Boundary-edge collapse in the boundary layer | `edgeRemoval` when `canRemoveEdges` is true | edge bisection, so that every original boundary vertex is kept | `_tri_removal.py:378-385` | differs |
 | Lone boundary triangles | add a boundary point (IE) or collapse an edge (OE) | interior point insertion, on by default | `tri2quad.py:529`, `:1118` | differs |
-| Boundary-quad cleanup (`cleanup_boundary_quads`) | collapses a quad whose boundary corner angle exceeds 134 degrees; may delete boundary vertices | same by default; `preserve_boundary=True` skips any collapse or shift that would delete or move an original boundary vertex | `cleanup_boundary_quads.py` | same by default |
+| Boundary-quad cleanup (`cleanup_boundary_quads`) | collapses a quad whose boundary corner angle exceeds 134 degrees; may delete boundary vertices | same by default; `preserve_boundary=True` skips any collapse or shift that would delete or move an original boundary vertex, and evens out the sweep first (section 4.1) | `cleanup_boundary_quads.py` | same by default |
 
-Post-processing can drop original boundary vertices by default. The boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes `run_pipeline` loses 12 (`Block_O`), 18 (`annulus_200pts`), 4 (`donut_domain`) and 2 (`structuredMesh1`). Set `preserve_boundary=True` (CLI: `--preserve-boundary`) to skip those collapses. The run then loses none, keeps zero interior residual triangles, and returns a few more elements (1 to 9) with slightly lower mean skew.
+Post-processing can drop original boundary vertices by default. The boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes `run_pipeline` loses 5 (`Block_O`), 21 (`annulus_200pts`), 28 (`donut_domain`) and 0 (`structuredMesh1`). Set `preserve_boundary=True` (CLI: `--preserve-boundary`) to keep all of them; section 4.1 tells how.
+
+### 4.1 With every boundary vertex kept, the sweep is evened out first
+
+The sweep closes a leftover triangle at the boundary with a new vertex at the middle of its boundary edge. By default the cleanup collapses many of the flat quads that this leaves. With `preserve_boundary=True` it cannot, and to cut each flat quad again adds small quads and irregular vertices (an inner vertex is regular with four quads). `run_pipeline(preserve_boundary=True)` therefore evens out the sweep before anything else (`_regular.py`, `even_out`). The pass has no counterpart in MATLAB or in the thesis. Its steps are:
+
+1. Close the strip of quads between two middle vertices like a zip. Both vertices and the strip go.
+2. Near each irregular vertex, take the best of these changes: cut a patch of two to four quads again, with at most one new vertex; close a quad across its diagonal; open two edges into a quad.
+3. Move a flat quad along the boundary to a place where step 2 can remove it.
+4. Give each flat boundary corner that still has one quad a second one, with new vertices behind the boundary.
+
+A change counts only when it lowers a cost: the valence of the vertices, the shape of the quads, and the length of the edges relative to the input edges there. No change deletes or moves a vertex of the input boundary, and none turns a quad over. If a place ends with a quad under scaled Jacobian 0.2 after post-processing, the quads of the sweep stay there and the pass runs again for the rest.
+
+| Mesh | Quads per half input triangle | Regular inner vertices | Edges under half the input size |
+|---|---|---|---|
+| `donut_domain` | 1.79 to 1.54 | 23.2 % to 68.1 % | 28.4 % to 9.7 % |
+| `annulus_200pts` | 1.64 to 1.43 | 35.8 % to 67.1 % | 27.0 % to 13.4 % |
+| `Block_O` | 1.22 to 1.06 | 80.5 % to 91.0 % | 4.4 % to 0.8 % |
+| `structuredMesh1` | 1.06 to 1.02 | 91.8 % to 96.6 % | 4.3 % to 0.8 % |
+
+Each cell gives the value without and with the pass, from `scripts/score_mesh_regularity.py --mode preserve`. `donut_domain` and `annulus_200pts` stay above 1.25 quads per half triangle, and the annulus keeps many short edges. Both domains are only a few elements wide, so most quads touch the boundary: each kept boundary edge needs a quad of its own, and a flat corner without a partner can only be opened with extra vertices. In the annulus 9.7 % of the input edges are already that short.
+
+The pass does not run with `fan_valence4=True`, `refuse_boundary_merge=True`, `max_outer_iter=0` or `do_post_process=False`, nor in `post_process_routine` alone.
 
 ## 5. Experimental fallback: layer-priority global matching
 
