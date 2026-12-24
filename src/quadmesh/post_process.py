@@ -29,6 +29,7 @@ from .cleanup_boundary_quads import (
     boundary_points,
     cleanup_boundary_quads,
     corner_sines,
+    gets_worse,
 )
 from .doublet_collapse import _is_quad_row, doublet_collapse
 from .quad_vertex_merge import quad_vertex_merge
@@ -39,8 +40,9 @@ def _safe_step(conn: np.ndarray, old: np.ndarray, new: np.ndarray) -> np.ndarray
     """Move every vertex from ``old`` toward ``new`` as far as no element suffers.
 
     An element suffers when it was strictly convex and stops being so, when it
-    was folded and gets worse, or when its worst corner falls below the worst
-    corner of the whole mesh at ``old``. The step of the vertices of such an
+    was folded and gets worse, when it was a simple polygon and crosses itself, or
+    when its worst corner falls below the worst corner of the whole mesh at
+    ``old``. The step of the vertices of such an
     element is halved, and dropped to zero after six halvings, until no element
     suffers. An element whose vertices all stay put cannot suffer, so the loop
     ends. Without any damage the result is exactly ``new``.
@@ -51,14 +53,13 @@ def _safe_step(conn: np.ndarray, old: np.ndarray, new: np.ndarray) -> np.ndarray
     """
     if not np.isfinite(new).all():
         return old.copy()
-    start = corner_sines(old, conn).min(axis=1)
+    start = corner_sines(old, conn)
     worst = start.min()
     share = np.ones(len(old))
     while True:
         xy = np.where((share == 1.0)[:, None], new, old + share[:, None] * (new - old))
-        now = corner_sines(xy, conn).min(axis=1)
-        folded = (now <= FOLD_TOL) & ((start > FOLD_TOL) | (now < start - FOLD_TOL))
-        suffers = folded | (now < worst - FOLD_TOL)
+        now = corner_sines(xy, conn)
+        suffers = gets_worse(start, now) | (now.min(axis=1) < worst - FOLD_TOL)
         if not suffers.any():
             return xy
         near = np.unique(conn[suffers])
