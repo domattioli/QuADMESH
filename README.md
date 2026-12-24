@@ -43,7 +43,7 @@
 
 ## 1. Status & Roadmap
 
-Current release: 0.2.6 (2026-10-23); see [CHANGELOG](CHANGELOG.md).
+Current release: 0.3.0; see [CHANGELOG](CHANGELOG.md).
 
 - **Now:** boundary-layer quality ([#90](https://github.com/domattioli/QuADMESH/issues/90)).
 - **Next:** boundary-type-aware layer seeding ([#77](https://github.com/domattioli/QuADMESH/issues/77)); a MATLAB parity oracle ([#116](https://github.com/domattioli/QuADMESH/issues/116)); wire `tri2quad(aggressive=)` to CHILmesh `merge_elements`.

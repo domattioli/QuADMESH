@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - unreleased
 
 ### What you have to do
 - **Install.** You need Python 3.11 or newer (3.10 before). pip installs `chilmesh` 1.6.0 or newer, below 3.
