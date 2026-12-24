@@ -1,7 +1,4 @@
-"""Mesh element validity checks (spec 007). See ``README.md`` in this package.
-
-Not part of the public chilmesh API. Promotion to ``chilmesh.validate`` is tracked at issue #142.
-"""
+"""Mesh element validity checks. ``README.md`` in this package lists them."""
 from quadmesh.validation.types import (
     InformationalNote,
     MeshValidityReport,

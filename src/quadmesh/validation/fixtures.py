@@ -1,9 +1,7 @@
-"""Synthetic negative fixtures for spec 007.
+"""Small meshes with one planted defect each.
 
-Each helper builds a mesh that plants exactly one violation. Because
-``CHILmesh.__init__`` triggers a degeneracy fallback that would silently
-repair some planted defects, fixtures construct a valid mesh first and
-then post-mutate ``connectivity_list``.
+``CHILmesh.__init__`` would silently repair some of the defects, so each helper
+builds a valid mesh first and then changes ``connectivity_list``.
 """
 from __future__ import annotations
 

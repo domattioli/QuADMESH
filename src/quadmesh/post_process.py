@@ -1,16 +1,10 @@
-"""Post-process orchestrator. Port of MATLAB PostProcessRoutine.m.
+"""Post-processing of a quad mesh. Port of MATLAB PostProcessRoutine.m.
 
-Smoothing is a FEM direct solve, iterated n_iter passes (chilmesh
-``smooth_mesh('fem')``). MATLAB's ``twoPartSmoother.m`` also ran MCSmooth on the
-boundary layers, but that half was never ported — the Python path has always
-been FEM-only — so the smoother is named for what it is: ``fem_smoother``.
-
-Pipeline:
     repeat until stable (max_outer_iter):
         repeat until stable (max_inner_iter):
             doublet_collapse -> quad_vertex_merge
         cleanup_boundary_quads
-    fem_smoother  (compacts unused verts, then n_iter FEM passes)
+    fem_smoother
     improve_low_quads  (local moves and re-cuts where a corner is still bad)
 """
 from __future__ import annotations
@@ -108,14 +102,12 @@ def truss_smoother(
     dptol: float = 1e-3,
     protected_points=None,
 ) -> CHILmesh:
-    """Spring-force mesh smoother via quad-to-4tri fan + frozen edge set.
+    """Smooth the mesh with spring forces along its edges.
 
-    Splits each quad into 4 triangles sharing a centroid, extracts edge topology,
-    then applies spring forces (distmesh2d-style) with frozen edges. Interior
-    nodes move; boundary nodes pinned, and so are nodes at one of the ``(n, 2)``
-    ``protected_points``. Returns a new mesh with original quad vertices
-    repositioned, centroids discarded. No element is folded by the move
-    (``_safe_step``), triangles of a mixed mesh included.
+    Splits each quad into 4 triangles around its centroid and applies spring forces
+    (distmesh2d-style) with frozen edges. Interior vertices move; boundary vertices
+    and vertices at one of the ``(n, 2)`` ``protected_points`` stay. No element is
+    folded by the move. Returns a new mesh with the same elements.
     """
     p = mesh.points[:, :2].copy()
     n_orig = len(p)
@@ -279,36 +271,22 @@ def fem_smoother(
     n_iter: int = 3,
     method: str = "fem",
 ) -> CHILmesh:
-    """Iterative mesh smoother. Port of MATLAB twoPartSmoother.m.
+    """Smooth the interior vertices. Port of MATLAB twoPartSmoother.m.
 
-    MATLAB mixed-element path: single FEM pass. We generalise to n_iter passes.
-    Default method is 'fem' (fast: ~1.5s/pass on 46k elems).
-    Use method='angle-based' for higher quality at ~1400s/pass (chilmesh is slow).
+    MATLAB also runs MCSmooth on the boundary layers; that part is not ported.
+    Boundary vertices stay in place.
 
-    Note:
-        The 'fem' path (`CHILmesh.direct_smoother`) is a connectivity-anchored global
-        equilibrium solve: its stiffness matrix K is built purely from element
-        connectivity (constant per-element reference matrices — no node
-        positions), and the interior RHS is zero with boundary nodes pinned via
-        a kinf penalty. So a single pass already lands on the equilibrium;
-        further passes rebuild the same K and reproduce the result up to the
-        penalty-method boundary residual (~5e-12 max coordinate drift per pass,
-        ~11 orders below coordinate scale — quality metrics identical to display
-        precision). Passes after the first are therefore numerical no-ops, so
-        the 'fem' path short-circuits after one pass regardless of ``n_iter``
-        (QuADMESH #107). Non-'fem' methods (e.g. 'angle-based') are genuinely
-        iterative and run all ``n_iter`` passes. The other early exit is a
-        revert-and-break, with a warning, if a pass raises.
-
-        No pass makes the mesh less valid: where the full move would fold an
-        element or lower the worst corner of the mesh, the vertices around that
-        element move less (``_safe_step``).
+    No pass makes the mesh less valid: where the full move would fold an element or
+    lower the worst corner of the mesh, the vertices around that element move less.
+    If a pass raises, its moves are undone and the smoother stops with a
+    RuntimeWarning.
 
     Args:
         mesh: CHILmesh to smooth. It is not changed.
-        n_iter: Number of passes for non-'fem' methods (the 'fem' path
-            short-circuits after one pass — see Note; QuADMESH #107).
-        method: ``"fem"`` or a CHILmesh ``smooth_mesh`` method name.
+        n_iter: Number of passes. ``"fem"`` always stops after one: its solution
+            depends only on the connectivity and the boundary.
+        method: ``"fem"`` or a CHILmesh ``smooth_mesh`` method name, such as
+            ``"angle-based"``, which is much slower.
     """
     return _fem_smooth(mesh, n_iter, method, None)
 
@@ -359,11 +337,7 @@ def _fem_smooth(mesh: CHILmesh, n_iter: int, method: str, protected_points) -> C
 
 
 def two_part_smoother(mesh: CHILmesh, n_iter: int = 3, method: str = "fem") -> CHILmesh:
-    """Deprecated alias of :func:`fem_smoother` (renamed in 58c141e).
-
-    Kept because MADMESHing's compare.py imports this name (MADMESHing#48
-    unification contract). Migrate callers to ``fem_smoother``.
-    """
+    """Deprecated alias of :func:`fem_smoother`, to be removed in 0.4.0."""
     warnings.warn(
         "two_part_smoother is deprecated and will be removed in 0.4.0; use fem_smoother",
         DeprecationWarning,
@@ -436,29 +410,30 @@ def post_process_routine(
     preserve_boundary: bool = False,
     protected_points=None,
 ) -> CHILmesh:
-    """Iteratively improve quad-mesh quality.
+    """Improve the quality of a quad mesh.
 
     Args:
-        mesh: Quad (or mixed) CHILmesh from tri2quad.
-        can_remove_edges: Allow boundary-quad collapse.
-        n_smooth_iter: Passes for fem_smoother.
+        mesh: Quad (or mixed) CHILmesh from ``tri2quad``.
+        can_remove_edges: True lets the boundary cleanup collapse quads. False makes
+            it move a corner vertex instead, unless ``preserve_boundary`` keeps the
+            vertex in place.
+        n_smooth_iter: 0 skips the FEM smoother and the last repair of poor corners.
+            The smoother needs one pass, so every other value gives the same mesh.
         max_outer_iter: Outer loop cap.
-        max_inner_iter: Inner loop cap (doublet + QVM).
-        repair: Apply ``repair_chilmesh`` as a final pass — fix
-            bowties, dissolve+remesh validator clusters. No vertex moves. Off by default (element count + quality drift can
-            break parity baselines); opt-in via ``repair=True`` or call
-            ``repair_chilmesh`` directly after this routine.
-        truss_smooth: If True, apply truss_smoother before fem_smoother.
-        truss_fh: Callable or None. Target edge length function for truss_smoother.
-        preserve_boundary: If True, keep every original boundary vertex.
-            Boundary-quad cleanup skips any collapse or shift that would
-            delete or move one. Default False (MATLAB-faithful: cleanup may
-            drop boundary vertices).
-        protected_points: (n, 2) coordinates to keep when
-            ``preserve_boundary`` is True. Default None: use the boundary
-            of ``mesh`` as passed in. A vertex at one of them, interior ones
-            included, is neither moved nor deleted (``repair`` does not know
-            about them). A point without a vertex gives a RuntimeWarning.
+        max_inner_iter: Inner loop cap (doublet collapse and quad-vertex merge).
+        repair: Apply ``repair_chilmesh`` at the end: mend quads whose sides cross
+            and remesh groups of overlapping elements. It moves no vertex, but the
+            number of elements can change.
+        truss_smooth: If True, apply ``truss_smoother`` before the FEM smoother.
+        truss_fh: Callable or None. Target edge length for ``truss_smoother``.
+        preserve_boundary: If True, keep every boundary vertex: the cleanup skips
+            any collapse or shift that would delete or move one. Default False, as
+            in MATLAB: the cleanup may delete boundary vertices.
+        protected_points: ``(n, 2)`` coordinates to keep when ``preserve_boundary``
+            is True. Default None: the boundary of ``mesh``. A vertex at one of
+            them, interior ones included, is neither moved nor deleted (``repair``
+            does not know about them). A point without a vertex gives a
+            RuntimeWarning.
     """
     if not preserve_boundary:
         if protected_points is not None:

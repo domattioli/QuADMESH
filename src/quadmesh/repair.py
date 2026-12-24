@@ -1,44 +1,31 @@
-"""Mesh repair pass — fixes geometric defects left by topology pipeline.
+"""Repair of geometric defects in a quad or mixed mesh.
 
-Three repair operations:
+Second copies of an element are dropped first. Then come three steps:
 
-1. ``_snap_boundary_midpoints`` — boundary midpoints inserted by
-   ``_insert_boundary_tri_midpoint`` (or equivalent) get rewired by
-   downstream doublet-collapse and quad-vertex-merge passes. Surviving
-   degree-2 boundary vertices are snapped back to the exact midpoint of
-   their two boundary neighbors. Runs only when the caller passes the
-   original vertex count: without it an inserted midpoint cannot be told
-   from an input vertex, and snapping input vertices moves the shoreline.
+1. ``_snap_boundary_midpoints``: a boundary vertex that was inserted as a
+   midpoint goes back to the middle between its two boundary neighbours. This
+   runs only when the caller gives the number of original vertices: without it
+   an inserted vertex cannot be told from an input vertex, and snapping input
+   vertices moves the shoreline.
+2. ``_fix_bowties``: a quad whose sides cross gets another vertex order, the
+   counter-clockwise one without a crossing that shares the most edges with
+   other elements. A quad whose edges already match its neighbours better (a
+   moved vertex, not a wrong row) is left for step 3, because another order
+   would tear the mesh.
+3. ``_dissolve_violation_clusters``: a group of elements that still cross or
+   overlap is replaced by new elements inside the outline of the group.
 
-2. ``_fix_bowties`` — self-intersecting (bowtie) quads where edges (0,1)
-   cross (2,3) or (1,2) cross (3,0) get reordered. Tries 3 vertex
-   permutations + scipy ConvexHull ordering; picks the CCW non-crossing
-   result that shares the most edges with other elements. A bowtie whose
-   edges already match its neighbors better (a moved vertex, not a wrong
-   row) is left for step 3, because a reorder would tear the mesh.
+A step that cannot improve a place leaves it as it was. Every change is checked
+with ``quadmesh.validation`` against the elements around it and kept only if it
+leaves fewer violations and more of no category. A group is replaced only if the
+new elements cover all that the old ones covered. A repair adds no inverted
+element, no interior triangle and no concave quad. A repaired mesh can therefore
+still hold defects; the validator reports them.
 
-3. ``_dissolve_violation_clusters`` — clusters of elements that still
-   trigger SELF_INTERSECTING_QUAD, INTERIOR_OVERLAP or EDGE_CROSSING
-   violations get dissolved into their exterior boundary ring, ear-clip
-   triangulated, then greedily merged tri-pair → quad.
-
-Contract: a pass that cannot improve a place leaves it as it was, so a
-repaired mesh covers the same area as the cluster ring it replaces and
-gains no inverted element, no interior triangle and no concave quad. Every
-change is checked with ``quadmesh.validation`` against the elements around it
-and kept only if it leaves fewer violations and more of no category. A
-cluster is remeshed only if the new elements cover all that the old ones
-covered, because the validator cannot see a piece that is gone. A repaired
-mesh may therefore still hold defects; the validator reports them.
-Second copies of an element are dropped before all else. That can bring a
-hanging node to light that the copy hid from the validator. Two different
-simple rings on the same four vertices are not copies: the one that fits the
-other elements stays, or all stay when none does, and then the validator
-reports DUPLICATE_ELEMENT.
-
-Verified on WNAT_Hagen (~49k elements): 0 interior tris,
-0 SELF_INTERSECTING_QUAD, 0 INTERIOR_OVERLAP, 0 EDGE_CROSSING after
-``repair_mesh``.
+Dropping a second copy can bring a hanging node to light that the copy hid from
+the validator. Two different simple rings on the same four vertices are not
+copies: the one that fits the other elements stays, or all stay when none does,
+and then the validator reports DUPLICATE_ELEMENT.
 """
 from __future__ import annotations
 
@@ -698,22 +685,18 @@ def repair_mesh(
     pts: np.ndarray,
     mid_threshold: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Apply all three repair passes in order.
+    """Repair a mesh given as arrays. The module docstring lists the steps.
 
     Args:
         conn: (n_elems, 3 or 4) connectivity. A triangle in a 4-column row
             repeats one of its vertices.
         pts:  (n_verts, 3) points.
-        mid_threshold: Vertex index below which midpoint snapping is
-            skipped. Pass the original vertex count (before
-            ``_insert_boundary_tri_midpoint``) to restrict snapping to
-            inserted midpoints. The default 0 means unknown and snaps
-            nothing.
+        mid_threshold: Number of original vertices. Only midpoints inserted after
+            them are snapped. The default 0 means unknown and snaps nothing.
 
     Returns:
-        (conn, pts) — repaired copies, not the originals. ``pts`` keeps every
-        row, so vertex IDs stay valid; a vertex inside a remeshed cluster can
-        end up unused.
+        (conn, pts), copies. ``pts`` keeps every row, so vertex IDs stay valid; a
+        vertex inside a replaced group can end up unused.
     """
     conn = conn.copy()
     pts = pts.copy()
@@ -726,14 +709,12 @@ def repair_mesh(
 
 
 def repair_chilmesh(mesh: "CHILmesh") -> "CHILmesh":
-    """Convenience wrapper: apply ``repair_mesh`` to a CHILmesh.
+    """Apply ``repair_mesh`` to a CHILmesh and return a new one.
 
-    No boundary vertex is moved: a CHILmesh does not record which of its
-    boundary vertices were inserted. To snap inserted midpoints, call
-    ``repair_mesh`` with ``mid_threshold``.
-
-    Returns a new CHILmesh with the same grid_name and recomputed layers.
-    Vertices that the repair took out of use are removed.
+    No boundary vertex is moved: a CHILmesh does not record which of its boundary
+    vertices were inserted. To snap inserted midpoints, call ``repair_mesh`` with
+    ``mid_threshold``. Vertices that the repair took out of use are removed. A
+    boundary segment that names one of them is dropped with a UserWarning.
     """
     from chilmesh import CHILmesh
 

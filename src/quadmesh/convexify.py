@@ -1,4 +1,4 @@
-"""Make every quad of a ``tri2quad`` result strictly convex (#147, #140).
+"""Make every quad of a ``tri2quad`` result strictly convex.
 
 The layer sweep leaves two kinds of non-convex quads:
 
@@ -572,9 +572,7 @@ def convexify_quads(mesh: CHILmesh, protected: Optional[Iterable[int]] = None) -
     Args:
         mesh: Conforming quad or mixed mesh. It is not changed.
         protected: Ids of the vertices that must not move. It changes nothing:
-            no vertex moves. (Moving interior vertices as well was tried on 79
-            meshes; it saved 17 of 13009 quads on raw output and was never used
-            on post-processed output.)
+            no vertex moves.
 
     Returns:
         ``mesh`` itself when no quad was re-cut. Otherwise a new mesh: triangle rows

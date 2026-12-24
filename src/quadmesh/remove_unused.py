@@ -1,8 +1,7 @@
 """Drop unreferenced vertices from a mesh. Port of MATLAB RemoveUnusedVertices.
 
-In MATLAB, ``removedVertIDs`` was provided by the caller. Here we simply
-detect unreferenced verts from the connectivity list itself — robust to
-any path through post-process. Compaction is delegated to ``CHILmesh.submesh``.
+MATLAB gets the vertices to remove from the caller. Here they are the ones that
+the connectivity list does not use.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from chilmesh import CHILmesh
 
 
 def remove_unused_vertices(mesh: CHILmesh, compute_layers: bool = True) -> CHILmesh:
-    """Drop verts not referenced by connectivity_list. Renumber + rebuild mesh.
+    """Drop the vertices that no element uses and number the others again.
 
     ``compute_layers=False`` skips the layer peel of a rebuilt mesh.
     """

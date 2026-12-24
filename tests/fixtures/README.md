@@ -1,24 +1,17 @@
 # Test mesh fixtures
 
-`tests/fixtures/meshes/` is gitignored. Valence registry bytes are source; no
-fixture mesh is vendored here.
-
-`tests/conftest.py` runs the shared provisioner. It uses `chilmesh.registry`
-and `VALENCE_TOKEN`, then checks both API hash and downloaded bytes against the
-pinned SHA-256. A 401, 404, malformed reply, or mismatch fails. A 429,
-transport outage, or 503 skips.
-
-Without `VALENCE_TOKEN`, or when `chilmesh.registry` is unavailable, the
-provisioner uses bundled `chilmesh.data` only when its bytes equal the pin.
-Otherwise mesh-dependent tests skip with the stated reason. Fork pull requests
-receive no `VALENCE_TOKEN`, so skips are expected.
+The `.14` test meshes are not stored in this repository. `tests/conftest.py` puts them into the gitignored folder `tests/fixtures/meshes/`. To do that without running the tests:
 
 ```bash
-python scripts/fetch_fixtures.py  # VALENCE_TOKEN loaded via use-env-secret
+python scripts/fetch_fixtures.py
 ```
 
-`Mixed_Test.14` was removed from Valence registry (#347) and is never pinned.
+With `VALENCE_TOKEN` set, the meshes come from the Valence registry through `chilmesh.registry`. The registry hash and the downloaded bytes must both match the pinned SHA-256. A 401, a 404, a malformed reply or a mismatch fails. A 429, a 503 or a transport outage skips.
 
-Set `QUADMESH_NO_FETCH=1` to skip the network even when a token is set; the bundled fallback rule still applies.
+Without `VALENCE_TOKEN`, or when `chilmesh.registry` is not available, the meshes bundled in `chilmesh.data` are used if their bytes match the pin. Tests that need any other mesh skip and print the reason. Fork pull requests receive no `VALENCE_TOKEN`, so skips are expected there.
 
-Token handling: do not pass `VALENCE_TOKEN` inline in a shell command. Use the `use-env-secret` skill to load it from a local `.env`.
+Set `QUADMESH_NO_FETCH=1` to skip the network even when a token is set. The bundled meshes are still used.
+
+`Mixed_Test.14` is no longer in the Valence registry, so the tests that need it always skip.
+
+Do not put `VALENCE_TOKEN` in a shell command. Load it from a local `.env`; agents use the `use-env-secret` skill for that.

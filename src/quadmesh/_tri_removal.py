@@ -1661,7 +1661,7 @@ class SweepContext:
 
     def _insertion_plans(self, r: int, b: int, p: int, q: int) -> List[dict]:
         """MATLAB edgeInsertion CASE 1 / 2 for CCW triangle ``(b, p, q)``
-        with ring vertex ``b``, with no angle gate (ruling 2026-11-04).
+        with ring vertex ``b``, with no angle gate.
 
         For each side order (npID side, moved side): ``n`` goes 1/3 along the
         ring edge ``(b, s)`` of the npID side (edgeInsertion.m:L63-L67, L132)
@@ -1852,9 +1852,9 @@ class SweepContext:
         """Conforming ``removeTrianglesFun``: see ``route_leftover_tri``.
 
         MATLAB removeTrianglesFun.m:L57-L71 bisects a triangle with a ring
-        edge, else closes it by a vertex split. Valence ruling: when a
-        bisection is valid, it and every valid vertex split compete in one
-        pool and the lowest valence cost wins (bisection first on a tie);
+        edge, else closes it by a vertex split. Here a valid bisection and
+        every valid vertex split compete in one pool and the lowest
+        valence cost wins (bisection first on a tie);
         else the best vertex split; then a flat midpoint bisection; the last
         resort is MATLAB's ungated edgeInsertion (``close_by_insertion``)."""
         if not self.live(r):

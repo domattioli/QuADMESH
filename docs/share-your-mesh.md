@@ -1,30 +1,18 @@
 # Share your mesh
 
-We are building an open collection of ADCIRC fort.14 meshes for testing mesh tools. If you have a mesh you can share, send it.
-
-## What we accept
-
-- Any fort.14 (.14) triangular, quadrilateral, or mixed mesh.
-- Meshes from any generator, including ADMESH, SMS, and OceanMesh2D.
-- Meshes of any size and region.
+We are building an open collection of ADCIRC fort.14 meshes for testing mesh tools. Triangular, quadrilateral and mixed meshes of any size and region are welcome, from any generator (for example ADMESH, SMS or OceanMesh2D).
 
 ## What to send
 
-Open an issue in this repository (https://github.com/domattioli/quadmesh/issues/new) and include these fields.
+Open an issue in this repository (https://github.com/domattioli/quadmesh/issues/new) with:
 
-1. The .14 file. Drag it into the upload box.
+1. The .14 file. Drag it into the upload box. For a large file, paste a download link instead.
 2. A license: CC-BY-4.0, CC0-1.0, ODbL-1.0, or other.
 3. The tool that generated the mesh.
 4. A short description: region, purpose, and resolution.
 5. Your consent. Confirm that you have the right to share the mesh and that it may be redistributed under the license you chose.
 
-## Before you share
-
-Check that the mesh is yours to share. Remove anything confidential from the title line. For a large file, paste a download link instead of uploading it.
-
-## Questions
-
-Open an issue in this repository. We will reply as soon as we can.
+Remove anything confidential from the title line of the .14 file first.
 
 ## Turn off the share hint
 

@@ -1,4 +1,4 @@
-"""Markdown and JSON reports (contracts/cli-and-results.md)."""
+"""Markdown and JSON reports."""
 from __future__ import annotations
 
 import json
@@ -44,23 +44,20 @@ def _notes(rows) -> list[str]:
     own = [r for r in by_adapter.get("quadmesh-plus", []) if r.status == "ok"]
     if own:
         notes[0] += (
-            " QuADMESH+ point insertion adds "
-            "boundary vertices (R5). The QuADMESH+ lost count comes from the boundary-quad cleanup "
-            "step in post-processing, which collapses boundary quads. Smoothing does not move "
-            "boundary vertices."
+            " The layer sweep of QuADMESH+ adds boundary vertices."
         )
         if all(_f(r.skew_min) == "0.000" for r in own):
             notes.append("- QuADMESH+ skew min is 0.000 on every mesh in this table.")
     if "greedy-tri-merge" in by_adapter:
-        notes.append("- Simple reference baseline: pairs adjacent triangles greedily; "
-                     "included for comparison only.")
+        notes.append("- Greedy recombination pairs adjacent triangles greedily; "
+                     "it is a reference for comparison only.")
     absent = [n for n, rs in by_adapter.items() if any(r.status == "not installed" for r in rs)]
     if absent:
         notes.append("- A \"not installed\" row means the executable was absent on the machine "
                      f"that produced this table: {', '.join(sorted(absent))}.")
     if any(r.status == "ok" for r in by_adapter.get("quadriflow", [])):
         notes.append("- QuadriFlow remeshes from a cross field and may move or drop boundary "
-                     "vertices (R3). Read its boundary columns.")
+                     "vertices. Read its boundary columns.")
     return ["Notes:", "", *notes]
 
 

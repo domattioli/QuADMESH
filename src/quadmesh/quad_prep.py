@@ -1,22 +1,11 @@
-"""Pre-quadrangulation triangle smoother.
+"""Triangle smoother to use before the conversion.
 
-Moved from ADMESH (``admesh.quad_prep``) on 2026-11-11. All
-quad-preparation code lives in QuADMESH. This module does not import
-ADMESH.
+It moves the vertices of a triangulation so that the triangles come closer to
+right-angled isosceles ones. Merging pairs of them then gives clean quads instead
+of rhombi.
 
-Nudges a triangulation toward a right-isoceles target shape so that
-downstream tri-to-quad fusion (QuADMESH, OceanMesh2D, ADCIRC v55+
-consumers) produces clean quads instead of rhombi.
-
-Algorithm: SVD-invariant FEM target-Jacobian (Formulation 1). Per-element
-targets are oriented by closed-form argmin on the local Jacobian SVD each
-outer iteration; the right-angle corner emerges from energy minimisation.
-
-Public surface (FR-001):
-
-- :func:`smooth_for_quadrangulation` — main entry point.
-
-The companion right-isoceles quality metric stays in ADMESH.
+Method: FEM solve for a target Jacobian per element. In each outer iteration the
+targets are turned to fit the SVD of the present Jacobian.
 """
 
 from __future__ import annotations
@@ -60,12 +49,10 @@ def smooth_for_quadrangulation(
     pair_hint: bool = True,
     n_outer: int = 2,
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """Nudge a triangle mesh toward right-isoceles for downstream quad fusion.
+    """Move the vertices of a triangle mesh toward right-angled isosceles
+    triangles, so that pairs of them make better quads.
 
-    Implements the SVD-invariant FEM target-Jacobian formulation
-    (Formulation 1 in ``specs/004-quad-prep-smoother/research.md``).
-    Connectivity is preserved (FR-002): ``t_out`` is the same array
-    object as ``t``. The inputs are not changed.
+    The inputs are not changed, and the triangles stay the same.
 
     These nodes keep their input coordinates exactly: every node on a
     boundary edge of the triangulation, every node on the zero level-set of
@@ -82,15 +69,15 @@ def smooth_for_quadrangulation(
         returned as given.
     fd : callable
         Signed-distance function ``fd(q) -> distances`` for ``q`` of
-        shape ``(K, 2)``. **Required** (FR-013).
+        shape ``(K, 2)``. Required.
     h : callable, optional
         Size field ``h(q) -> edge_lengths``. When provided, the per-
-        element target leg length tracks ``h(centroid)`` (FR-004).
+        element target leg length tracks ``h(centroid)``.
         Default: uniform target.
     pair_hint : bool, default True
         When ``True``, run a greedy longest-edge pairing pre-pass and
         bias geometry toward mutual longest-edge alignment via a soft
-        per-element stiffness penalty (FR-005).
+        per-element stiffness penalty.
     n_outer : int, default 2
         Number of outer iterations. Each outer pass does one solve plus
         one boundary projection. Must be ``>= 1``.
@@ -104,13 +91,13 @@ def smooth_for_quadrangulation(
     Raises
     ------
     ValueError
-        If ``fd is None`` (FR-013), input shapes are invalid, ``p`` holds
+        If ``fd is None``, input shapes are invalid, ``p`` holds
         NaN or infinity, ``t`` is not integer or points outside ``p``,
         ``fd`` or ``h`` does not return one finite value per point (``h``
         also positive), or ``n_outer < 1``.
     """
     if fd is None:
-        raise ValueError("fd is required; pass an SDF callable")
+        raise ValueError("fd is required; pass a signed-distance function")
 
     p = np.asarray(p, dtype=np.float64)
     t = np.asarray(t)
