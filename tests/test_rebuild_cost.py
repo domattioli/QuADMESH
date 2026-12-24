@@ -7,19 +7,21 @@ with layers, and that those layers are the ones a fresh peel gives.
 """
 from __future__ import annotations
 
+import copy
 import inspect
 
 import numpy as np
 import pytest
 from chilmesh import CHILmesh
+from chilmesh.layer_paths import paths_on_outer_vertices
 
-from quadmesh import fem_smoother, repair_chilmesh
+from quadmesh import _match_quadmesh_plus, _tri_removal, fem_smoother, repair_chilmesh
 from quadmesh.cleanup_boundary_quads import cleanup_boundary_quads
 from quadmesh.doublet_collapse import doublet_collapse
 from quadmesh.pipeline import run_pipeline
 from quadmesh.post_process import post_process_routine
 from quadmesh.quad_vertex_merge import quad_vertex_merge
-from quadmesh.tri2quad import tri2quad_routine
+from quadmesh.tri2quad import _boundary_edge_set, tri2quad_routine
 
 LAYER_KEYS = ("OE", "IE", "OV", "IV", "bEdgeIDs")
 
@@ -31,12 +33,14 @@ class _Work:
         self.peels = 0  # constructor calls with layers, plus peel_layers calls
         self.vertices = 0  # vertices passed to the constructor, summed
         self.tree_builds = 0  # constructor calls that build KD-trees
+        self.adjacency_rows = 0  # rows handed to the adjacency builder, summed
 
 
 @pytest.fixture
 def work(monkeypatch):
     seen = _Work()
     init, peel = CHILmesh.__init__, CHILmesh.peel_layers
+    build = CHILmesh._build_adjacencies
     sig = inspect.signature(init)
 
     def spy_init(self, *args, **kwargs):
@@ -51,6 +55,11 @@ def work(monkeypatch):
         seen.peels += 1
         return peel(self, *args, **kwargs)
 
+    def spy_build(self, *args, **kwargs):
+        seen.adjacency_rows += len(self.connectivity_list)
+        return build(self, *args, **kwargs)
+
+    monkeypatch.setattr(CHILmesh, "_build_adjacencies", spy_build)
     monkeypatch.setattr(CHILmesh, "__init__", spy_init)
     monkeypatch.setattr(CHILmesh, "peel_layers", spy_peel)
     return seen
@@ -162,6 +171,137 @@ def test_layer_sweep_builds_sub_meshes_at_layer_size(work, nx, ny):
     assert out.n_verts < 2 * n
 
 
+@pytest.mark.parametrize("nx, ny", [(100, 4), (20, 20), (48, 48)])
+def test_layer_sweep_builds_adjacency_at_layer_size(work, nx, ny):
+    """Rows in all adjacency builds of one sweep, whatever the layer count.
+
+    Each layer needs a table of its own elements for its sub-mesh, one of the
+    elements around it for its paths (at most itself and its two neighbours),
+    and the result mesh is built once. Rebuilding the parent's tables for each
+    layer costs layers * elements instead.
+    """
+    domain = _tri_grid(nx, ny)
+    work.adjacency_rows = 0
+    out = tri2quad_routine(domain)
+    assert out.n_elems < domain.n_elems
+    assert work.adjacency_rows <= 5 * domain.n_elems
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"fan_valence4": True}])
+def test_layer_adjacency_gives_the_paths_of_the_whole_mesh(monkeypatch, kwargs):
+    """The tables around one layer give the same outer paths, in the same order,
+    as tables of the whole working mesh, for every layer of a sweep."""
+    sync = _tri_removal.SweepContext.sync
+    layers = []
+
+    def checked_sync(ctx):
+        sync(ctx)
+        d, li = ctx.domain, ctx.layer_idx
+        whole = copy.copy(d)
+        whole.connectivity_list = d.connectivity_list.copy()
+        whole._build_adjacencies(validate=False)
+        got, want = (paths_on_outer_vertices(m, li) for m in (d, whole))
+        assert [p.tolist() for p in got] == [p.tolist() for p in want]
+        layers.append(li)
+
+    monkeypatch.setattr(_tri_removal.SweepContext, "sync", checked_sync)
+    domain = _tri_grid(24, 17, seed=5)
+    tri2quad_routine(domain, **kwargs)
+    assert set(layers) == set(range(domain.n_layers))
+
+
+def _sweep_context(domain):
+    work = _tri_removal.WorkingMesh(points=domain.points.copy(), quads=[])
+    edges = _boundary_edge_set(domain.connectivity_list)
+    return _tri_removal.SweepContext(domain, work, set(), set(), edges)
+
+
+def test_appended_rows_do_not_copy_the_table_each_time():
+    """Doubling the row table by single rows moves it to a new array a few times."""
+    domain = _tri_grid(12, 12)
+    ctx = _sweep_context(domain)
+    before = domain.connectivity_list.copy()
+    n, tables = len(before), []
+    for i in range(n):
+        assert ctx._append_tri([i % 7, 8, 9]) == n + i
+        rows = domain.connectivity_list
+        table = rows if rows.base is None else rows.base
+        if not tables or table is not tables[-1]:
+            tables.append(table)
+    assert len(tables) <= 3
+    assert domain.connectivity_list.shape == (2 * n, 3)
+    np.testing.assert_array_equal(domain.connectivity_list[:n], before)
+    np.testing.assert_array_equal(
+        domain.connectivity_list[n:], [[i % 7, 8, 9] for i in range(n)])
+
+
+def test_vertex_splits_do_not_read_the_whole_ring_each_time(monkeypatch):
+    """The outer ring of a layer is turned into a set once, not once per split,
+    and that set follows the vertices the sweep adds to the ring."""
+    reads = []
+
+    class Ring(np.ndarray):
+        def tolist(self):
+            reads.append(self.size)
+            return super().tolist()
+
+    init, contexts = _tri_removal.SweepContext.__init__, []
+
+    def spy_init(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self.layers["OV"] = [ring.view(Ring) for ring in self.layers["OV"]]
+        contexts.append(self)
+
+    monkeypatch.setattr(_tri_removal.SweepContext, "__init__", spy_init)
+    domain = _tri_grid(60, 10)
+    rings = sum(len(ring) for ring in domain.layers["OV"])
+    tri2quad_routine(domain)
+    assert sum(reads) <= 3 * rings
+    (ctx,) = contexts
+    assert ctx._ring_sets
+    for li, ring in ctx._ring_sets.items():
+        assert ring == set(np.asarray(ctx.layers["OV"][li]).tolist())
+    for kind in ("OE", "IE"):
+        for li, rows in enumerate(ctx.layers[kind]):
+            assert all(ctx.elem_layer[r] == (li, kind) for r in rows.tolist())
+
+
+def _match_whole_grid(domain, **kwargs):
+    ids = np.arange(domain.n_elems)
+    return _match_quadmesh_plus.match_layer_heuristic(
+        domain.connectivity_list, ids, ids[::2], ids[1::2], domain.points, **kwargs)[0]
+
+
+def test_matcher_does_not_copy_its_state_for_each_pair(monkeypatch):
+    """The ladder walk reads the set of matched triangles; it gets no copy of it."""
+    ladder, seen = _match_quadmesh_plus._t2_ladder, []
+
+    def spy(start, adj, consumed, flagged_pairs):
+        seen.append(consumed)
+        return ladder(start, adj, consumed, flagged_pairs)
+
+    monkeypatch.setattr(_match_quadmesh_plus, "_t2_ladder", spy)
+    assert len(_match_whole_grid(_tri_grid(20, 20))) > 300
+    assert len(seen) > 10
+    assert all(s is seen[0] for s in seen)
+
+
+@pytest.mark.parametrize("n", [10, 30])
+def test_fan_rules_look_only_at_the_neighbours_of_a_pair(monkeypatch, n):
+    """With every triangle under the fan rules, the partner lists built per
+    triangle do not grow with the size of the layer."""
+    partners, calls = _match_quadmesh_plus._eligible_neighbours, []
+
+    def spy(*args):
+        calls.append(args[0])
+        return partners(*args)
+
+    monkeypatch.setattr(_match_quadmesh_plus, "_eligible_neighbours", spy)
+    domain = _tri_grid(n, n)
+    assert _match_whole_grid(domain, fan_rows=set(range(domain.n_elems)))
+    assert len(calls) <= 12 * domain.n_elems
+
+
 def test_run_pipeline_returns_mesh_with_fresh_layers():
     _assert_fresh_layers(run_pipeline(_tri_grid(12, 9, seed=3)))
 
@@ -223,14 +363,13 @@ def test_public_rebuilders_return_layers(step):
     _assert_fresh_layers(out)
 
 
-def test_no_collapse_possible_still_returns_complete_mesh():
-    """Every candidate collapse is pinned: the rebuilt mesh has all its
-    vertices, so no later step completes it."""
+def test_refused_collapse_does_not_rebuild(work):
+    """Every candidate collapse is pinned, so the pass has nothing to do: it
+    returns the mesh it got instead of an equal one that was built again."""
     mesh = _with_flat_boundary_quad()
-    out = cleanup_boundary_quads(mesh, protected_points=mesh.points[:, :2])
-    assert out.n_elems == mesh.n_elems
-    _assert_fresh_layers(out)
-    assert out.find_element(out.centroids[0, :2]) == 0
+    work.peels = work.vertices = 0
+    assert cleanup_boundary_quads(mesh, protected_points=mesh.points[:, :2]) is mesh
+    assert work.peels == work.vertices == 0
 
 
 def test_repair_after_post_process_returns_fresh_layers(work):

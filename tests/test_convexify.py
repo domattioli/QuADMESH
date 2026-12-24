@@ -6,7 +6,9 @@ triangles. ``quadmesh.convexify`` re-cuts them.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
+import json
 import warnings
 from collections import Counter
 from functools import lru_cache
@@ -17,6 +19,7 @@ import numpy as np
 import pytest
 from chilmesh import CHILmesh
 
+import _validity as val
 from quadmesh import tri2quad
 from quadmesh.convexify import (
     convexify_arrays,
@@ -27,6 +30,7 @@ from quadmesh.convexify import (
 
 BUNDLED = Path(chilmesh.__file__).parent / "data"
 CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
+RAW_SWEEP = CELLS.parent / "baselines" / "raw_sweep.json"
 MESHES = ["Block_O.14", "annulus_200pts.fort.14", "donut_domain.fort.14", "structuredMesh1.14",
           "admesh_tri_h5.08_admesh.npz", "admesh_tri_h7.62_constant.npz"]
 
@@ -108,6 +112,87 @@ def test_shape_does_not_get_worse(name):
     assert np.sum(after < 0.2) < np.sum(before < 0.2)
 
 
+# Meshes of the kinds named in the issues, made here because the meshes of the
+# reports are not public. ``size(q)`` is the wanted edge length at point ``q``.
+
+
+def _side(start, end, size) -> np.ndarray:
+    """Points from ``start`` to just before ``end``, ``size`` apart."""
+    start, end = np.array(start, dtype=float), np.array(end, dtype=float)
+    length, at = float(np.hypot(*(end - start))), [0.0]
+    while at[-1] < length:
+        at.append(at[-1] + size(start + at[-1] / length * (end - start)))
+    n = max(1, len(at) - 1)
+    return start + np.array(at[:n])[:, None] / at[n] * (end - start)
+
+
+def _graded_mesh(border: np.ndarray, size, seed: int) -> val.Mesh:
+    """Triangles inside ``border`` with random points about ``size`` apart."""
+    from matplotlib.path import Path as Outline
+
+    inside = Outline(np.vstack([border, border[:1]])).contains_points
+    points = border
+    for q in np.random.default_rng(seed).uniform(border.min(0), border.max(0), (3000, 2)):
+        if inside(q[None])[0] and np.hypot(*(points - q).T).min() > 0.8 * size(q):
+            points = np.vstack([points, q])
+    return val._delaunay(points, inside)
+
+
+def _quarter_ring(seed: int) -> val.Mesh:
+    """#145 a: a quarter of a ring, edge length linear in the radius."""
+    def size(q):
+        return 0.12 * np.hypot(*q)
+
+    turn = np.linspace(0, np.pi / 2, 14)
+    arc = np.c_[np.cos(turn), np.sin(turn)]
+    border = [2.5 * arc[:-1], _side([0, 2.5], [0, 1], size), arc[:0:-1], _side([1, 0], [2.5, 0], size)]
+    return _graded_mesh(np.vstack(border), size, seed)
+
+
+def _graded_channel(seed: int) -> val.Mesh:
+    """#145 b: a coarse channel with a line of small elements across it."""
+    def size(q):
+        return 0.12 * (1.0 + 1.25 * abs(q[0] - 2.0))
+
+    corners = [(0, 0), (4, 0), (4, 1), (0, 1)]
+    sides = [_side(a, b, size) for a, b in zip(corners, corners[1:] + corners[:1], strict=True)]
+    return _graded_mesh(np.vstack(sides), size, seed)
+
+
+def _jagged_coast(seed: int) -> val.Mesh:
+    """#140: every second coast vertex is a bay, where two triangles of the
+    boundary layer can join to a dart."""
+    x = np.arange(0, 4.01, 0.25)
+    depth = np.random.default_rng(seed).uniform(0.05, 0.12, len(x)) * (-1.0) ** np.arange(len(x))
+    sides = [np.c_[x, depth], _side([4, 1.2], [0, 1.2], lambda q: 0.25)]
+    return _graded_mesh(np.vstack(sides), lambda q: 0.2, seed)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 3])
+@pytest.mark.parametrize("make, defect", [
+    (_quarter_ring, "straight"), (_graded_channel, "straight"), (_jagged_coast, "dart")])
+def test_reported_kinds_of_mesh_come_out_convex(make, defect, seed):
+    """The sweep (``convex_quads=False``) leaves the reported defect in the
+    boundary layer of every mesh: a corner of 180 degrees (scaled Jacobian 0) or
+    a dart. The default output has none. ``_validity`` is the judge; it shares no
+    code with the re-cut."""
+    source = make(seed)
+    points, tris = source
+    mesh = CHILmesh(tris, np.c_[points, np.zeros(len(points))])
+
+    sweep = tri2quad(mesh, convex_quads=False)
+    conn, xy = np.asarray(sweep.connectivity_list), sweep.points[:, :2]
+    bad = val.nonconvex_rows(xy, conn, 1e-9)
+    coast = {v for edge in val.boundary_edges(val.elements(conn)) for v in edge}
+    on_coast = [r for r in bad if coast & set(conn[r].tolist())]
+    worst = np.array([val.corner_sines(xy[conn[r]]).min() for r in on_coast])
+    assert np.any(np.abs(worst) < 1e-9 if defect == "straight" else worst < -0.1)
+
+    out = tri2quad(mesh)
+    assert val.nonconvex_rows(out.points, out.connectivity_list, 1e-6) == []
+    assert val.defects(out.points, out.connectivity_list, source) == {}
+
+
 def test_switched_off_skips_the_recut(monkeypatch):
     """The C++ port is compared with the plain sweep, so nothing may touch it."""
     module = importlib.import_module("quadmesh.tri2quad")
@@ -120,6 +205,38 @@ def test_switched_off_skips_the_recut(monkeypatch):
     assert tri2quad(mesh, convex_quads=False).n_elems > 0
     with pytest.raises(AssertionError, match="was called"):
         tri2quad(mesh)
+
+
+def _digest(table, kind: str) -> str:
+    return hashlib.sha256(np.asarray(table).astype(kind).tobytes()).hexdigest()
+
+
+@lru_cache(maxsize=None)
+def _sweep_and_reference(name: str, path: str):
+    """The output with ``convex_quads=False`` and its entry in ``raw_sweep.json``,
+    which was written by the code of commit ab19e4e, before the re-cut existed.
+    The C++ port and stored results are compared with that output."""
+    sweep = _outputs(name)[1] if path == "default" else tri2quad(
+        _load(name), convex_quads=False, fan_valence4=True)
+    return sweep, json.loads(RAW_SWEEP.read_text())[name][path]
+
+
+@pytest.mark.parametrize("path", ["default", "fan"])
+@pytest.mark.parametrize("name", MESHES)
+def test_switched_off_output_is_the_old_output_bit_for_bit(name, path):
+    sweep, want = _sweep_and_reference(name, path)
+    assert (sweep.n_elems, sweep.n_verts) == (want["quads"], want["vertices"])
+    assert _digest(sweep.connectivity_list, "<i8") == want["connectivity"]
+    assert _digest(sweep.points[:, :2], "<f8") == want["xy"]
+
+
+@pytest.mark.parametrize("path", ["default", "fan"])
+@pytest.mark.parametrize("name", MESHES)
+def test_switched_off_depth_is_the_old_depth_bit_for_bit(name, path):
+    """Apart from x and y, because the depth of inserted vertices is a choice of
+    its own."""
+    sweep, want = _sweep_and_reference(name, path)
+    assert _digest(sweep.points[:, 2], "<f8") == want["z"]
 
 
 # Small patches, one per kind of re-cut: (points, quads, kind, new vertices).
