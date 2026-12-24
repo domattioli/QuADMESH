@@ -96,7 +96,7 @@ quad.write_to_fort14("output.14")
 | Quads that are not convex | 0 | 0 |
 | Run time | 1 | about 3 |
 
-Sums over 30 meshes of the Valence registry with 152,791 triangles. Quality is the sine of the worst corner of a quad (1 for a rectangle).
+Sums over 30 meshes of the Valence registry with 152,791 triangles. Quality is the sine of the worst corner of a quad (1 for a rectangle). "Median quality" is the mean of the 30 mesh medians, weighted by the number of quads.
 
 - Take the default for a fast run, or when results should be closest to the MATLAB code. The command prints how many boundary vertices were lost.
 - Take `--preserve-boundary` (Python: `run_pipeline(tri, preserve_boundary=True)`) when the coast must stay exact, or when you want more regular quads and fewer short edges and can wait longer.
