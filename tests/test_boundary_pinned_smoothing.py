@@ -102,11 +102,20 @@ def test_preserve_boundary_keeps_original_vertices(name):
 # Collapse guard (a domain corner stays, no neighbour folds, limited change of
 # the outline): fewer vertices lost. Block_O 39 -> 38, annulus 115 -> 106,
 # structuredMesh1 9 -> 6 (re-measured before/after that change).
+# Convex re-cut in tri2quad: a flat boundary quad is cut again there and no
+# longer needs a collapse that deletes two boundary vertices. Block_O 38 -> 5,
+# annulus 106 -> 21, structuredMesh1 6 -> 0.
+# Donut 0 -> 28 goes up because the old 0 was a defect. The file has depth 5,
+# vertices that tri2quad adds have depth 0, and the test for a domain corner
+# measured its angle in space, so no quad was cleaned up: 12 quads were not
+# convex and 28 had a scaled Jacobian under 0.2. With depth 0 in the file the
+# same code lost 52. Now 28 are lost at any depth, no quad is poor or not
+# convex, and the worst scaled Jacobian is 0.41 (all re-measured).
 DEFAULT_LOST = {
-    "Block_O.14": 38,
-    "annulus_200pts.fort.14": 106,
-    "donut_domain.fort.14": 0,
-    "structuredMesh1.14": 6,
+    "Block_O.14": 5,
+    "annulus_200pts.fort.14": 21,
+    "donut_domain.fort.14": 28,
+    "structuredMesh1.14": 0,
 }
 
 

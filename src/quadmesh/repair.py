@@ -24,8 +24,10 @@ Three repair operations:
 
 Contract: a pass that cannot improve a place leaves it as it was, so a
 repaired mesh covers the same area as the cluster ring it replaces and
-gains no inverted element, no interior triangle and no concave quad. It may
-therefore still hold defects; ``quadmesh.validation`` reports them.
+gains no inverted element, no interior triangle and no concave quad. Every
+change is checked with ``quadmesh.validation`` against the elements around it
+and kept only if it leaves fewer violations and more of no category. A
+repaired mesh may therefore still hold defects; the validator reports them.
 
 Verified on WNAT_Hagen (~49k elements): 0 interior tris,
 0 SELF_INTERSECTING_QUAD, 0 INTERIOR_OVERLAP, 0 EDGE_CROSSING after
@@ -34,12 +36,15 @@ Verified on WNAT_Hagen (~49k elements): 0 interior tris,
 from __future__ import annotations
 
 import warnings
+from collections import Counter
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .quality_report import count_concave_quads
 from .validation.predicates import (
+    effective_tol,
     element_vertex_ids,
     is_self_intersecting_quad,
     signed_area_polygon,
@@ -82,6 +87,47 @@ def _is_bowtie(poly: np.ndarray) -> bool:
     if size == 0.0:
         return False
     return is_self_intersecting_quad((poly - low) / size, 1e-12)[0]
+
+
+def _padded(rings) -> np.ndarray:
+    """(m, 4) rows for rings of 3 or 4 vertex IDs."""
+    rows = [e if len(e) == 4 else (*e, e[0]) for e in rings]
+    return np.array(rows, dtype=int).reshape(-1, 4)
+
+
+def _faults(rings, pts: np.ndarray, tol: float) -> Counter:
+    """Violations per category in the mesh that consists of ``rings`` only."""
+    from .validation.validator import validate_mesh_elements
+
+    table = _padded(rings)
+    used, local = np.unique(table, return_inverse=True)
+    mesh = SimpleNamespace(
+        connectivity_list=local.reshape(table.shape), points=pts[used, :2], layers=None)
+    report = validate_mesh_elements(mesh, tol=tol, forbid_interior_triangles=False)
+    return Counter(report.categories())
+
+
+def _improves(old, new, others: np.ndarray, pts: np.ndarray) -> bool:
+    """True when ``new`` elements in place of ``old`` ones remove a violation
+    and add none.
+
+    Args:
+        old: Vertex IDs per element that goes.
+        new: Vertex IDs per element that comes, on vertices of ``old``.
+        others: (m, 3 or 4) rows of the rest of the mesh. Only those near
+            ``old`` are looked at, because no others can touch ``new``.
+        pts: (n_verts, 2+) points.
+    """
+    xy = pts[:, :2]
+    box = xy[[v for ring in old for v in ring]]
+    corners = xy[others]
+    near = ((corners.min(axis=1) <= box.max(axis=0))
+            & (corners.max(axis=1) >= box.min(axis=0))).all(axis=1)
+    rest = [e for e in map(element_vertex_ids, others[near]) if len(e) > 2]
+    tol = effective_tol(xy, None)
+    before = _faults([*rest, *old], pts, tol)
+    after = _faults([*rest, *new], pts, tol)
+    return after.total() < before.total() and after <= before
 
 
 def _snap_boundary_midpoints(
@@ -143,7 +189,8 @@ def _fix_bowties(conn: np.ndarray, pts: np.ndarray) -> tuple[np.ndarray, int]:
     """Reorder self-intersecting quad vertices to a valid CCW arrangement.
 
     A new order is used only if it shares at least as many edges with other
-    elements as the old one, so a reorder never opens a crack.
+    elements as the old one, so a reorder never opens a crack, and only if it
+    adds no violation: the untangled quad can cover its neighbors.
 
     Returns (conn, n_fixed).
     """
@@ -195,7 +242,8 @@ def _fix_bowties(conn: np.ndarray, pts: np.ndarray) -> tuple[np.ndarray, int]:
             if best is None or rank > best[1]:
                 best = (c, rank)
 
-        if best is not None and best[1][0] >= _shared(verts):
+        if (best is not None and best[1][0] >= _shared(verts)
+                and _improves([verts], [best[0]], np.delete(conn, ei, axis=0), pts)):
             for key in _ring_edges(verts):
                 edge_map[key].remove(ei)
             for key in _ring_edges(best[0]):
@@ -401,7 +449,8 @@ def _violation_clusters(conn: np.ndarray, pts: np.ndarray) -> list[list[int]]:
     snap = CHILmesh(connectivity=conn, points=pts, grid_name="_repair",
                     compute_layers=False)
     linked: dict[int, set[int]] = {}
-    for viol in validate_mesh_elements(snap).violations:
+    report = validate_mesh_elements(snap, forbid_interior_triangles=False)
+    for viol in report.violations:
         if viol.category in _DISSOLVE_CATEGORIES:
             for eid in viol.element_ids:
                 linked.setdefault(int(eid), set()).update(map(int, viol.element_ids))
@@ -439,7 +488,7 @@ def _dissolve_violation_clusters(
     SELF_INTERSECTING_QUAD, INTERIOR_OVERLAP or EDGE_CROSSING violations.
     Each cluster's exterior boundary ring is re-triangulated and merged back
     to quads. A cluster whose remesh would not be an improvement stays as it
-    is (see ``_remesh_cluster``). Exact duplicates of an element are dropped
+    is (see ``_remesh_cluster`` and ``_improves``). Exact duplicates of an element are dropped
     first.
     """
     conn = _drop_duplicate_elements(conn)
@@ -450,20 +499,20 @@ def _dissolve_violation_clusters(
     domain_edges = {k for k, v in _build_full_edge_map(conn).items() if len(v) == 1}
     keep = np.ones(conn.shape[0], dtype=bool)
     new_rows: list[tuple[int, ...]] = []
+    wide = conn if conn.shape[1] == 4 else np.column_stack([conn, conn[:, 0]])
     for cluster in clusters:
         rings = [element_vertex_ids(conn[ei]) for ei in cluster]
         new = _remesh_cluster(rings, pts, domain_edges)
-        if new:
-            keep[cluster] = False
+        if not new:
+            continue
+        keep[cluster] = False
+        if _improves(rings, new, np.vstack([wide[keep], _padded(new_rows)]), pts):
             new_rows.extend(new)
+        else:
+            keep[cluster] = True
     if not new_rows:
         return conn, pts
-
-    kept = conn[keep]
-    if kept.shape[1] == 3:
-        kept = np.column_stack([kept, kept[:, 0]])
-    padded = [e if len(e) == 4 else (*e, e[0]) for e in new_rows]
-    return np.vstack([kept, np.array(padded, dtype=int)]), pts
+    return np.vstack([wide[keep], _padded(new_rows)]), pts
 
 
 def repair_mesh(

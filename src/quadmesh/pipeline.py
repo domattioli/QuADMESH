@@ -9,6 +9,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from .create_quad_domain import create_quad_domain
+from .depth import carry_depth
 from .post_process import post_process_routine
 from .tri2quad import tri2quad_routine
 
@@ -115,7 +116,7 @@ def run_pipeline(
     """
     protected = None
     if preserve_boundary:
-        from .cleanup_boundary_quads import boundary_points
+        from .cleanup_boundary_quads import boundary_points, vertices_at
         protected = boundary_points(mesh)
     domain = create_quad_domain(mesh, polygon=polygon)
     quad = tri2quad_routine(
@@ -123,6 +124,9 @@ def run_pipeline(
         refuse_boundary_merge=refuse_boundary_merge,
         fan_valence4=fan_valence4,
     )
+    if protected is not None and polygon is not None:
+        # The part inside the polygon has only some of the boundary vertices.
+        protected = protected[vertices_at(quad, protected)[1]]
     if do_post_process:
         quad = post_process_routine(
             quad,
@@ -135,6 +139,7 @@ def run_pipeline(
             preserve_boundary=preserve_boundary,
             protected_points=protected,
         )
+    quad = carry_depth(mesh, quad)
     bad = interior_triangle_rows(quad)
     if bad:
         raise InteriorTriangleError(quad, bad)

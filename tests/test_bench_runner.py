@@ -1,7 +1,9 @@
 """Runner behaviour: isolation, timeout, opt-out, unsupported input (spec 058)."""
 from __future__ import annotations
 
+import json
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -117,3 +119,41 @@ def test_report_roundtrip(tmp_path):
     assert back.rows == rec.rows and back.meshes == rec.meshes
     md = rec.to_markdown()
     assert "greedy-tri-merge" in md and "Reproduce" in md
+
+
+def test_command_survives_the_json_file(tmp_path):
+    """Files from before the command was stored can still be read."""
+    rec = run_benchmark([smallest_mesh()], adapters=["greedy-tri-merge"])
+    rec.command = "quadmesh-bench 'a b.14'"
+    path = tmp_path / "r.json"
+    rec.to_json(path)
+    assert load_json(path).command == rec.command
+    old = json.loads(path.read_text())
+    del old["command"]
+    path.write_text(json.dumps(old))
+    assert load_json(path).command == "not recorded"
+
+
+def _notes(rec) -> str:
+    return rec.to_markdown().split("Notes:")[1]
+
+
+def test_notes_say_only_what_the_rows_show(fakes):
+    """The notes were fixed text: they named tools as absent that had a row, and
+    a skew of zero for whatever the table held."""
+    mesh = smallest_mesh()
+    baseline = _notes(run_benchmark([mesh], adapters=["greedy-tri-merge"]))
+    assert "greedily" in baseline
+    for claim in ("QuADMESH+", "skew min", "not installed", "Gmsh", "QuadriFlow"):
+        assert claim not in baseline
+
+    absent = _notes(run_benchmark([mesh], adapters=["fake-ok", "fake-missing"]))
+    assert "not installed" in absent and "fake-missing" in absent
+    assert "fake-ok" not in absent and "greedily" not in absent
+
+
+@pytest.mark.parametrize("worst,said", [([0.0, 0.0], True), ([0.0, 0.25], False)])
+def test_note_on_zero_skew_holds_for_every_row(worst, said):
+    rec = run_benchmark([smallest_mesh()], adapters=["quadmesh-plus"])
+    rec.rows = [replace(rec.rows[0], skew_min=value) for value in worst]
+    assert ("skew min is 0.000 on every mesh" in _notes(rec)) == said

@@ -136,16 +136,18 @@ def _duplicate_pairs(key: np.ndarray) -> np.ndarray:
 
 
 def _hanging_nodes(
-    sides: np.ndarray, owner: np.ndarray, xy: np.ndarray
+    sides: np.ndarray, owner: np.ndarray, ring: np.ndarray, xy: np.ndarray
 ) -> list[Violation]:
     """One HANGING_NODE per vertex in the open interior of a boundary edge.
 
     The element on the other side of such an edge does not have the edge, so
-    the mesh does not conform there.
+    the mesh does not conform there. The vertices of the element itself do not
+    count: in a very flat element they lie on its long side too.
 
     Args:
         sides: (k, 2) vertex IDs of the edges that one element uses.
         owner: (k,) that element.
+        ring: (m, 4) vertex IDs of all elements.
         xy: (n, 2) coordinates.
     """
     if len(sides) == 0:
@@ -156,7 +158,7 @@ def _hanging_nodes(
     hits = cKDTree(xy[ids]).query_ball_point(start + 0.5 * along, 0.5 * length)
     e = np.repeat(np.arange(len(sides)), [len(h) for h in hits])
     v = ids[np.concatenate([np.asarray(h, dtype=int) for h in hits])]
-    keep = (v != sides[e, 0]) & (v != sides[e, 1]) & (length[e] > 0)
+    keep = (ring[owner[e]] != v[:, None]).all(axis=1) & (length[e] > 0)
     e, v = e[keep], v[keep]
     r, d, size = xy[v] - start[e], along[e], length[e] ** 2
     t = (r * d).sum(axis=1) / size
@@ -251,8 +253,11 @@ def validate_mesh_elements(
     mesh: Any,
     *,
     tol: float | None = None,
+    forbid_interior_triangles: bool = True,
 ) -> MeshValidityReport:
     """Verify mesh element validity per spec 007.
+
+    Every check uses x and y only; z is a depth and bends no element.
 
     An interior triangle is a triangle without a domain-boundary edge (an edge
     used by exactly one element), as in ``AGENTS.md``. A hole or a lost
@@ -262,11 +267,15 @@ def validate_mesh_elements(
     Args:
         mesh: A CHILmesh instance (or duck-typed equivalent: exposes
             ``connectivity_list``, ``points``, ``layers``). Layers are
-            computed in place when the mesh has none.
+            computed in place when the mesh has none and interior triangles
+            are forbidden.
         tol: Override for the absolute geometric tolerance, a length in the
             unit of the coordinates: an overlap this shallow, an element this
             thin or a z-range this small is ignored. If ``None``, uses
             ``1e-12 * bbox_diag`` floored at ``1e-15``.
+        forbid_interior_triangles: Report INTERIOR_TRIANGLE_FORBIDDEN and
+            INTERIOR_LAYER_TRIANGLE_FORBIDDEN. Turn it off for a triangle mesh
+            or a mixed mesh, where such triangles are wanted.
 
     Returns:
         :class:`MeshValidityReport`. ``ok`` is True iff no violations.
@@ -299,8 +308,8 @@ def validate_mesh_elements(
     tol_eff = effective_tol(xy, tol)
     z_range = float(np.ptp(points[:, 2])) if points.shape[1] >= 3 else 0.0
     if z_range > tol_eff:
-        violations.append(Violation(
-            "NON_PLANAR_MESH", (), None,
+        notes.append(InformationalNote(
+            "NON_PLANAR_MESH", (),
             f"z-range {z_range:.6g} exceeds tol {tol_eff:.6g}"))
 
     # Shapes. Rows without three distinct vertices take no part in the rest.
@@ -329,9 +338,10 @@ def validate_mesh_elements(
     on_boundary = np.zeros(len(conn), dtype=bool)
     on_boundary[elem[single]] = True
 
-    layer0 = _boundary_layer_elements(mesh, notes)
-    violations += _triangle_violations(
-        ring, (kind == 3) | (kind == 2), on_boundary, layer0)
+    if forbid_interior_triangles:
+        layer0 = _boundary_layer_elements(mesh, notes)
+        violations += _triangle_violations(
+            ring, (kind == 3) | (kind == 2), on_boundary, layer0)
 
     # Shape of each element.
     ring_xy = xy[ring]
@@ -371,7 +381,7 @@ def validate_mesh_elements(
                   f"elems {i} and {j} have the same vertices {_ids(ring[i])}")
         for i, j in _duplicate_pairs(key).tolist() if kind[i] != 0
     ]
-    violations += _hanging_nodes(sides[single], elem[single], xy)
+    violations += _hanging_nodes(sides[single], elem[single], ring, xy)
     pairs = _overlapping_pairs(ring_xy, solid, bowtie, tol_eff)
     pairs = pairs[(key[pairs[:, 0]] != key[pairs[:, 1]]).any(axis=1)]  # reported above
     violations += _overlap_violations(pairs, ring, ring_xy, tol_eff)

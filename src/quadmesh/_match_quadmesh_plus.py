@@ -303,8 +303,9 @@ def match_layer_heuristic(
         local_flagged |= forb_local
 
     def _strands(x: int, y: int) -> bool:
-        """Pair (x, y) takes the last partner of another free fan tri."""
-        for f in fan_local:
+        """Pair (x, y) takes the last partner of another free fan tri. Only a
+        neighbour of x or y can lose one, so no other fan tri is looked at."""
+        for f in fan_local.intersection(adj[x] + adj[y]):
             if f in (x, y) or f in consumed:
                 continue
             nbs = _eligible_neighbours(f, adj, consumed, local_flagged)
@@ -347,9 +348,9 @@ def match_layer_heuristic(
         a, b = result
 
         if use_t2_ladder:
-            ladder = _t2_ladder(b, adj, consumed | {a}, local_flagged)
-            pairs.append((a, b))
             consumed.add(a)
+            ladder = _t2_ladder(b, adj, consumed, local_flagged)
+            pairs.append((a, b))
             consumed.add(b)
             for la, lb in ladder:
                 if fan_local and _strands(la, lb):
