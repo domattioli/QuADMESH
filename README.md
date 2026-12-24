@@ -87,17 +87,19 @@ quad.write_to_fort14("output.14")
 
 | | Default | `preserve_boundary=True`, `--preserve-boundary` |
 |---|---|---|
-| Boundary vertices of the input | the cleanup may delete some, as in MATLAB; 314 of 11,802 lost | all kept |
-| Quads | 99,756 | 80,122 |
-| Inner vertices with four quads | 78.7 % | 91.5 % |
-| Quads with quality below 0.2 | 11 | 14 |
+| Boundary vertices of the input | the cleanup may delete some, as in MATLAB; 263 of 11,802 lost | all kept |
+| Quads | 79,848 | 78,073 |
+| Inner vertices with four quads | 79.8 % | 89.8 % |
+| Edges shorter than half the input size | 2.9 % | 1.2 % |
+| Median quality | 0.927 | 0.957 |
+| Quads with quality below 0.2 | 12 | 11 |
 | Quads that are not convex | 0 | 0 |
-| Run time | 1 | about 2.3 |
+| Run time | 1 | about 3 |
 
 Sums over 30 meshes of the Valence registry with 152,791 triangles. Quality is the sine of the worst corner of a quad (1 for a rectangle).
 
 - Take the default for a fast run, or when results should be closest to the MATLAB code. The command prints how many boundary vertices were lost.
-- Take `--preserve-boundary` (Python: `run_pipeline(tri, preserve_boundary=True)`) when the coast must stay exact, or when you want fewer and more regular quads and can wait longer.
+- Take `--preserve-boundary` (Python: `run_pipeline(tri, preserve_boundary=True)`) when the coast must stay exact, or when you want more regular quads and fewer short edges and can wait longer.
 
 [Back to top](#table-of-contents)
 
