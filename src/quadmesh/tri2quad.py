@@ -186,35 +186,47 @@ def _match_tris_to_quads(
             used.add(a)
             used.add(b)
 
-    def augment(start: int) -> bool:
-        """Alternating-path search to match a stranded interior tri by
-        rerouting an existing match (frees a boundary residue instead)."""
+    def rematch(w: int, prev: Dict[int, Optional[int]]) -> None:
+        """Match ``w`` with the triangle before it, and so on back to the start."""
+        while w is not None:
+            u = prev[w]
+            matched[w] = u
+            matched[u] = w
+            used.update((w, u))
+            w = prev[u]
+
+    def augment(start: int, swap: bool) -> bool:
+        """Match the free interior triangle ``start`` by rerouting matches.
+
+        An alternating path to another free triangle matches both ends. If
+        there is none (always so for the last one of an odd number) and
+        ``swap`` is set, a path to the nearest matched boundary triangle
+        leaves that one free instead."""
         prev: Dict[int, Optional[int]] = {start: None}
         queue = deque([start])
+        spare = None  # boundary triangle that gives up its partner
         while queue:
             u = queue.popleft()
             for w in adj[u]:
                 if w in prev:
                     continue
                 if w not in used:  # free vertex → augment along path
-                    path = [w, u]
-                    x = u
-                    while prev[x] is not None:
-                        x = prev[x]
-                        path.append(x)
-                    for k in range(0, len(path) - 1, 2):
-                        a, b = path[k], path[k + 1]
-                        matched[a] = b
-                        matched[b] = a
-                        used.add(a)
-                        used.add(b)
+                    prev[w] = u
+                    rematch(w, prev)
                     return True
                 partner = matched.get(w)
                 if partner is not None and partner not in prev:
                     prev[w] = u
                     prev[partner] = w
                     queue.append(partner)
-        return False
+                    if swap and spare is None and partner not in interior:
+                        spare = partner
+        if spare is None:
+            return False
+        del matched[spare]
+        used.discard(spare)
+        rematch(prev[spare], prev)
+        return True
 
     # Greedy match, interior triangles first, most-constrained (fewest free
     # neighbors) first, via a lazy heap. Near-linear: each match only updates
@@ -253,9 +265,11 @@ def _match_tris_to_quads(
                     heapq.heappush(heap, (prio(nb), free_deg[nb], nb))
 
     # Fixup: any interior triangle still unmatched → reroute via augmenting path.
-    for i in list(interior):
-        if i not in used:
-            augment(i)
+    # The swap comes last: a free triangle can still be the end of a later path.
+    for swap in (False, True):
+        for i in list(interior):
+            if i not in used:
+                augment(i, swap)
 
     quads: List[Tuple[int, int, int, int]] = []
     seen: Set[Tuple[int, int]] = set()
