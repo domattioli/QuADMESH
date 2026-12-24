@@ -42,10 +42,11 @@ TOL = 1e-6
 # the new one drops 4 and 0. ``mean`` and ``min`` still hold the old values, so
 # this test fails on them on purpose. They are not better on every mesh, so they
 # need a decision first:
-#   Block_O.14:         mean 0.79453 -> 0.78550, min 0.21352 -> 0.15490
+#   Block_O.14:         mean 0.79453 -> 0.78525, min 0.21352 -> 0.15490
 #   structuredMesh1.14: mean 0.82167 -> 0.81085, min 0.31226 -> 0.33195
+# The worst new quad of Block_O.14 sits at a boundary vertex the old output lacks.
 # With preserve_boundary=True, where old and new both keep every boundary vertex:
-#   Block_O.14:         mean 0.78750 -> 0.78513, min 0 -> 0.15490
+#   Block_O.14:         mean 0.78750 -> 0.78488, min 0 -> 0.15490
 #   structuredMesh1.14: mean 0.81144 -> 0.81085, min 0 -> 0.33195
 
 
