@@ -9,6 +9,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from .create_quad_domain import create_quad_domain
+from .depth import carry_depth
 from .post_process import post_process_routine
 from .tri2quad import tri2quad_routine
 
@@ -135,6 +136,7 @@ def run_pipeline(
             preserve_boundary=preserve_boundary,
             protected_points=protected,
         )
+    quad = carry_depth(mesh, quad)
     bad = interior_triangle_rows(quad)
     if bad:
         raise InteriorTriangleError(quad, bad)

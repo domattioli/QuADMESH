@@ -31,6 +31,7 @@ from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
 from .convexify import convexify_arrays, warn_remaining
+from .depth import carry_depth
 
 
 def _tri_edges(tri) -> List[Tuple[int, int]]:
@@ -1293,4 +1294,5 @@ def tri2quad_routine(
     conn_out = remap[conn_out]
     pts_out = points[used]
 
-    return CHILmesh(conn_out, pts_out, grid_name=getattr(parent, "grid_name", None))
+    out = CHILmesh(conn_out, pts_out, grid_name=getattr(parent, "grid_name", None))
+    return carry_depth(domain, out)
