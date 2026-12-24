@@ -33,9 +33,14 @@ State of 2026-12-24. The Python source it is measured against is commit 21c312c.
 
 The parity claim covers `tri2quad` on meshes with skeleton layers, before
 post-processing, with `convex_quads=False`. The command line programs always
-compute the layers. Two comparisons back it: the stored cases (7 meshes, 4 stages
-each) and 43 meshes of 1 to 18 triangles converted by both programs from the same
-file. Neither shows a difference.
+compute the layers. What was compared, element by element and
+with points within 1e-9:
+
+- the 4 triangle meshes bundled with CHILmesh and `random_mesh(0)` to
+  `random_mesh(199)`, stages `match`, `core`, `refuse` and `no_edge_removal`,
+  against Python at commit 21c312c: 204 meshes, none differs in any stage;
+- the 7 stored cases, same stages, also against Python at commit b257eb3: none
+  differs.
 
 Known differences and the smallest input found for each. `random_mesh(seed,
 cells)` is the function in `tests/python_oracle/oracle.py`; "differs" counts 43

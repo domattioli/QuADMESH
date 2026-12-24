@@ -227,11 +227,13 @@ def compare(build: Path, meshes: list[Path], rand: int) -> int:
             inputs.append(work / f"rand{seed}.14")
             CHILmesh(t, np.c_[p, np.zeros(len(p))], grid_name="r").write_to_fort14(str(inputs[-1]))
         same = dict.fromkeys(("match", *CLI_FLAGS), 0)
+        compared = 0
         for path in inputs:
             mesh = CHILmesh.read_from_fort14(path)
             if any(len(row_vertices(r)) != 3 for r in mesh.connectivity_list):
                 print(f"{path.stem}: not a triangle mesh, left out")
                 continue
+            compared += 1
             for stage in same:
                 want = result(tri2quad_routine(mesh, convex_quads=False, **STAGES[stage]))
                 try:
@@ -243,7 +245,7 @@ def compare(build: Path, meshes: list[Path], rand: int) -> int:
                     total += 1
                     print(f"{path.stem} {stage}: {diff}")
         for stage, n in same.items():
-            print(f"{stage}: {n} of {len(inputs)} meshes identical")
+            print(f"{stage}: {n} of {compared} meshes identical")
     return total
 
 
