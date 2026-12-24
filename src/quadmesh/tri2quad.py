@@ -1082,6 +1082,28 @@ def _quadmesh_plus_per_layer(
             points_out, refused, tris_out, bset_out)
 
 
+def _require_triangles(conn: np.ndarray) -> None:
+    """Raise ``ValueError`` unless the first three columns of ``conn`` hold every
+    element. The code reads only those, so anything else would be lost or
+    misread without a word."""
+    n_quads = int(quad_row_mask(conn).sum())
+    if n_quads:
+        raise ValueError(
+            f"the mesh holds {n_quads} quadrilateral element(s); "
+            "only a triangular mesh can be converted"
+        )
+    if conn.ndim == 2 and conn.shape[1] > 3:
+        ids = np.sort(conn[:, :3], axis=1)
+        wrong = np.flatnonzero((conn < 0).any(axis=1) | (ids[:, 1:] == ids[:, :-1]).any(axis=1))
+        if wrong.size:
+            raise ValueError(
+                f"{wrong.size} triangle row(s) are padded in a way that cannot be read, "
+                f"the first is row {wrong[0]}: {conn[wrong[0]].tolist()}. Repeat a vertex "
+                "in the last column, as in [a, b, c, a] or [a, b, c, c], or give the "
+                "triangles as a table with three columns"
+            )
+
+
 def tri2quad_routine(
     domain: CHILmesh,
     can_remove_edges: bool = True,
@@ -1105,7 +1127,7 @@ def tri2quad_routine(
 
     Args:
         domain: Triangular CHILmesh to convert. A four-column table is fine as
-            long as every row is a padded triangle.
+            long as the last column repeats a vertex of its row.
         can_remove_edges: Allow boundary-edge collapse (squeeze) for ``n_bdy``
             == 1 leftover tris. If False, those tris are dropped instead.
         parent: Original parent mesh; only used to inherit ``grid_name``.
@@ -1143,7 +1165,9 @@ def tri2quad_routine(
             corner on the boundary and darts inside.
 
     Raises:
-        ValueError: ``domain`` holds a quadrilateral, or ``method`` is unknown.
+        ValueError: ``domain`` holds a quadrilateral or a triangle that is
+            padded another way (-1, or a vertex repeated in the first three
+            columns), or ``method`` is unknown.
 
     Warns:
         RuntimeWarning: ``convex_quads`` is on and some quads could not be made
@@ -1154,14 +1178,7 @@ def tri2quad_routine(
         A new CHILmesh of quads (quad-pure by default), or quads plus residual
         boundary triangles (padded) when ``remove_boundary_tris`` is False.
     """
-    n_quads = int(quad_row_mask(domain.connectivity_list).sum())
-    if n_quads:
-        # The code below reads three vertices per row, so half of every quad
-        # would be lost without a word.
-        raise ValueError(
-            f"the mesh holds {n_quads} quadrilateral element(s); "
-            "only a triangular mesh can be converted"
-        )
+    _require_triangles(np.asarray(domain.connectivity_list))
 
     if parent is None:
         parent = domain
