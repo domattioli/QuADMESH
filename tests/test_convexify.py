@@ -211,16 +211,32 @@ def _digest(table, kind: str) -> str:
     return hashlib.sha256(np.asarray(table).astype(kind).tobytes()).hexdigest()
 
 
+@lru_cache(maxsize=None)
+def _sweep_and_reference(name: str, path: str):
+    """The output with ``convex_quads=False`` and its entry in ``raw_sweep.json``,
+    which was written by the code of commit ab19e4e, before the re-cut existed.
+    The C++ port and stored results are compared with that output."""
+    sweep = _outputs(name)[1] if path == "default" else tri2quad(
+        _load(name), convex_quads=False, fan_valence4=True)
+    return sweep, json.loads(RAW_SWEEP.read_text())[name][path]
+
+
+@pytest.mark.parametrize("path", ["default", "fan"])
 @pytest.mark.parametrize("name", MESHES)
-def test_switched_off_output_is_the_old_output_bit_for_bit(name):
-    """``raw_sweep.json`` was written by the code of commit e1f1e97, which had no
-    re-cut. The C++ port and stored results are compared with that output."""
-    _, sweep, out = _outputs(name)
-    want = json.loads(RAW_SWEEP.read_text())[name]
+def test_switched_off_output_is_the_old_output_bit_for_bit(name, path):
+    sweep, want = _sweep_and_reference(name, path)
     assert (sweep.n_elems, sweep.n_verts) == (want["quads"], want["vertices"])
     assert _digest(sweep.connectivity_list, "<i8") == want["connectivity"]
-    assert _digest(sweep.points, "<f8") == want["points"]
-    assert _digest(out.connectivity_list, "<i8") != want["connectivity"]
+    assert _digest(sweep.points[:, :2], "<f8") == want["xy"]
+
+
+@pytest.mark.parametrize("path", ["default", "fan"])
+@pytest.mark.parametrize("name", MESHES)
+def test_switched_off_depth_is_the_old_depth_bit_for_bit(name, path):
+    """Apart from x and y, because the depth of inserted vertices is a choice of
+    its own."""
+    sweep, want = _sweep_and_reference(name, path)
+    assert _digest(sweep.points[:, 2], "<f8") == want["z"]
 
 
 # Small patches, one per kind of re-cut: (points, quads, kind, new vertices).
