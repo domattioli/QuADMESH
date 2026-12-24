@@ -39,8 +39,8 @@ def test_cli_runs(tmp_path):
 
 
 @pytest.mark.parametrize("flags, keeps", [
-    ([], True), (["--preserve-boundary"], True), (["--no-preserve-boundary"], False)])
-def test_cli_keeps_every_boundary_vertex_by_default(tmp_path, flags, keeps):
+    ([], False), (["--preserve-boundary"], True), (["--no-preserve-boundary"], False)])
+def test_cli_keeps_every_boundary_vertex_only_when_asked(tmp_path, flags, keeps):
     import numpy as np
     from importlib import resources
     from scipy.spatial import cKDTree
@@ -61,7 +61,10 @@ def test_cli_keeps_every_boundary_vertex_by_default(tmp_path, flags, keeps):
     b = m.points[idx, :2]
     tol = 1e-9 * np.linalg.norm(m.points[:, :2].max(0) - m.points[:, :2].min(0))
     d, _ = cKDTree(q.points[:, :2]).query(b)
-    assert (int((d > tol).sum()) == 0) == keeps
+    lost = int((d > tol).sum())
+    assert (lost == 0) == keeps
+    (line,) = [ln for ln in result.stdout.splitlines() if ln.startswith("boundary: ")]
+    assert ("all 100 vertices" in line) if keeps else (f"{lost} of the 100" in line and "--preserve-boundary" in line)
 
 
 DATA_DIR = Path(chilmesh.__file__).parent / "data"

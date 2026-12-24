@@ -2,11 +2,12 @@
 
 python scripts/check_mesh_limits.py [MESH.14 ...] [--json out.json]
 
-Without a file, the four meshes bundled with chilmesh are checked. Nothing is
-random and no time is recorded, so the same code, mesh and libraries give the
-same report. Each mesh is converted twice to prove it. The geometry is measured
-by score_mesh_validity.py, without quadmesh code. Exit code 1 if a limit is
-missed, else 0.
+Without a file, the four meshes bundled with chilmesh are checked. The mesh is
+converted with preserve_boundary=True, because without it boundary vertices may be
+lost. Nothing is random and no time is recorded, so the same code, mesh and
+libraries give the same report. Each mesh is converted twice to prove it. The
+geometry is measured by score_mesh_validity.py, without quadmesh code. Exit code 1
+if a limit is missed, else 0.
 """
 from __future__ import annotations
 
@@ -74,14 +75,17 @@ def measure(P0, T0, out, again=None) -> dict:
         return {**dict.fromkeys(LIMITS, float("nan")), "not_finite": bad}
     # Near the origin the areas keep their digits, also for cells of 1 m in degrees.
     P0 = np.asarray(P0, float)[:, :2]
-    P, P0 = points[:, :2] - P0[0], P0 - P0[0]
+    origin = P0[T0[0][0]]
+    P, P0 = points[:, :2] - origin, P0 - origin
     elements = rows(out.connectivity_list)
     s = score(P0, T0, P, out.connectivity_list)
     hanging_before = score(P0, T0, P0, T0)["hang"]  # walls without thickness
     before, after = map(int, s["loops"].split("/"))
     size = 1e-9 * max(1.0, float(np.abs(points[:, :2]).max()))
     old, new = P0[boundary_vertices(rows(T0))], P[boundary_vertices(elements)]
-    far = cKDTree(new).query(old)[0] > size if len(new) else np.ones(len(old), bool)
+    # Count per place: on a wall without thickness each side has its own vertex.
+    here = cKDTree(old).query_ball_point(old, size, return_length=True)
+    there = cKDTree(new).query_ball_point(old, size, return_length=True) if len(new) else 0
     quads = max(1, s["nq"])
     return {
         "not_finite": 0,
@@ -93,7 +97,7 @@ def measure(P0, T0, out, again=None) -> dict:
         "not_convex": s["noncvx"],
         "double_edges": s["dbl"],
         "hanging_vertices": max(0, s["hang"] - hanging_before),
-        "boundary_vertices_lost": int(np.sum(far)),
+        "boundary_vertices_lost": int(np.sum(there < here)),
         "boundary_loops_changed": abs(after - before),
         "area_error": abs(s["dA"]),
         "runs_differ": int(again is not None and digest(out) != digest(again)),
@@ -119,8 +123,8 @@ def check(path: Path) -> dict:
         sys.exit(f"{path}: not a mesh of triangles only")
     P0 = np.asarray(mesh.points, float)[:, :2].copy()
     T0 = np.asarray(mesh.connectivity_list, int)[:, :3].copy()
-    out = run_pipeline(mesh)
-    again = run_pipeline(CHILmesh.read_from_fort14(path))
+    out = run_pipeline(mesh, preserve_boundary=True)
+    again = run_pipeline(CHILmesh.read_from_fort14(path), preserve_boundary=True)
     values = measure(P0, T0, out, again)
     return {
         "input_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),

@@ -8,8 +8,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### What you have to do
 - **Install.** You need Python 3.11 or newer (3.10 before). pip installs `chilmesh` 1.6.0 or newer, below 3.
-- **Boundary.** `run_pipeline` and the `quadmesh` command now keep every boundary vertex of the input (`preserve_boundary=True`), so coast and islands stay as they are. With its defaults, version 0.2.6 deleted 40 of the 408 boundary vertices of `Block_O`, 100 of the 180 of the annulus, 10 of the 86 of `structuredMesh1` and none of the 100 of the donut. `preserve_boundary=False` or `quadmesh --no-preserve-boundary` lets the cleanup delete boundary vertices again, as in MATLAB. No option gives the output of 0.2.6. `post_process_routine` still has `False` as its default.
-- **Run time.** Keeping the boundary takes about two to five times as long as `preserve_boundary=False`: 7 s instead of 3 s for the 5,214 triangles of `Block_O`. It takes up to seven times as long where tiny triangles lie next to large ones: 13 minutes for a random mesh of this kind with 8,764 triangles.
+- **Choose a mode.** The default may still delete boundary vertices, as in MATLAB. `run_pipeline(preserve_boundary=True)` or `quadmesh --preserve-boundary` keeps them all, so coast and islands stay as they are, and now also gives fewer and more regular quads. The command prints how many boundary vertices were lost. No option gives the output of 0.2.6. The two modes side by side:
+
+  | | Default | `preserve_boundary=True` |
+  |---|---|---|
+  | Boundary vertices lost (of 11,802) | 314 (626 before this release) | 0 |
+  | Quads | 99,756 (97,307 before) | 80,122 |
+  | Inner vertices with four quads | 78.7 % (80.6 % before) | 91.5 % |
+  | Quads with quality below 0.2 | 11 (555 before) | 14 |
+  | Quads that are not convex | 0 (385 before) | 0 |
+  | Run time (before = 1) | about 1.2 | about 2.7 |
+
+  Sums over 30 meshes of the Valence registry with 152,791 triangles. "Before" is the development version of 2026-12-24 without these changes, in its default mode. Take the default for speed or to compare with the MATLAB code. Take `preserve_boundary=True` when the coast must stay exact or the quads should be more regular.
+- **Run time.** Keeping the boundary takes about two to five times as long as the default: 7 s instead of 3 s for the 5,214 triangles of `Block_O`. It takes up to seven times as long where tiny triangles lie next to large ones: 13 minutes for a random mesh of this kind with 8,764 triangles.
 - **Recorded numbers.** The default output differs from 0.2.6. Measure element counts and quality numbers again.
 - **Input.** `tri2quad` and `run_pipeline` raise `ValueError` for a mesh that already holds quads. Version 0.2.6 read three vertices of each quad and returned half of the area without an error. In a table with four columns, write a triangle as `[a, b, c, a]` or `[a, b, c, c]`.
 - **Meshes made with 0.2.6.** Check them, see the next part.
@@ -38,6 +49,10 @@ Version 0.2.6 can return a damaged mesh, and it gives no message. Convert every 
 - `quadmesh-bench` prints only notes that fit the results, stores a command that can be run again, and gives a clear message for an unreadable mesh or a bad option.
 
 ### Added
+- The `quadmesh` command prints how many boundary vertices of the input the output lacks.
+- `run_pipeline` gives a `RuntimeWarning` with the number of quads in its output that are not strictly convex or have no area.
+- A form to [share a mesh](docs/share-your-mesh.md). The hint of the command pointed to a repository that does not exist.
+- `scripts/check_mesh_limits.py` converts a mesh and checks it against fixed limits.
 - `convex_quads` option on `tri2quad` (default `True`). `False` returns the plain layer sweep, which can hold flat and concave quads. `quadmesh.convexify.convexify_quads` does the same step for any conforming quad or mixed mesh.
 - `run_pipeline` raises `InteriorTriangleError` when its output holds an interior triangle, and `tri2quad` gives a `UserWarning` with their number. `quadmesh.interior_triangle_rows` lists them.
 - `quadmesh.smooth_for_quadrangulation`, moved from ADMESH: it moves the vertices of a triangle mesh toward right-angled isosceles triangles before the conversion.
@@ -49,6 +64,9 @@ Version 0.2.6 can return a damaged mesh, and it gives no message. Convert every 
 - With every boundary vertex kept, meshes are more regular than in 0.2.6 with `preserve_boundary=True`. On the four bundled meshes every quad is strictly convex (5 to 49 were not before), 67 to 97 % of the inner vertices have four quads (42 to 94 % before), and 1 to 13 % of the edges are shorter than half the input size (2 to 23 % before). The number of quads changes, for example 212 instead of 169 for the donut. A new step before the cleanup does this, and it takes most of the longer run time. If it cannot work on a mesh, you get a `UserWarning` with the reason.
 - `validate_mesh_elements` reports a mesh with varying depth as a note (`NON_PLANAR_MESH`), not as a violation.
 - The layer sweep is faster on large meshes: its edge selection takes 1.6 s instead of 16.4 s on 80,000 triangles (#137).
+
+### Removed
+- `FEMSmooth.m` and `extdom_edges2.m` from the MATLAB archive, because their origin is not known ([note](archive/matlab/quadmesh/11_FEM_Smoothing/README.md)). The Python package does not use them.
 
 ## [0.2.6] - 2026-10-23
 

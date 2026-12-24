@@ -14,7 +14,7 @@
 </p>
 
 - Converts an existing shallow-water triangulation into quadrilaterals: it merges adjacent triangles and adds points where that is needed.
-- Keeps every boundary vertex of the input by default, so coast and islands do not change. Every node takes its depth from the input mesh.
+- Has [two modes](#two-modes): the default works like the MATLAB code, and `--preserve-boundary` keeps every boundary vertex of the input. In both, every node takes its depth from the input mesh.
 - Never returns an interior triangle (one without an edge on the domain boundary): `run_pipeline` raises `InteriorTriangleError` instead, and the message says what to check.
 - Returns only quadrilaterals by default. A triangle can stay at the boundary only if you read the mesh with `compute_layers=False`.
 - The original MATLAB code is no longer maintained and is frozen under [`archive/matlab`](https://github.com/domattioli/quadmesh/tree/development/archive/matlab).
@@ -71,7 +71,7 @@ Useful flags (all of them: `quadmesh --help`):
 
 - `--polygon area.csv`: outputs only the triangles with a vertex inside this polygon (X,Y per row), converted.
 - `--no-post-process` skips cleanup and smoothing, `--n-smooth-iter 0` skips smoothing only.
-- `--no-preserve-boundary`: see [Limitations](#5-limitations).
+- `--preserve-boundary`: keeps coast and islands as they are, see [Two modes](#two-modes).
 
 The same conversion in Python:
 
@@ -82,6 +82,22 @@ tri = CHILmesh.read_from_fort14("input.14")
 quad = run_pipeline(tri)
 quad.write_to_fort14("output.14")
 ```
+
+### Two modes
+
+| | Default | `preserve_boundary=True`, `--preserve-boundary` |
+|---|---|---|
+| Boundary vertices of the input | the cleanup may delete some, as in MATLAB; 314 of 11,802 lost | all kept |
+| Quads | 99,756 | 80,122 |
+| Inner vertices with four quads | 78.7 % | 91.5 % |
+| Quads with quality below 0.2 | 11 | 14 |
+| Quads that are not convex | 0 | 0 |
+| Run time | 1 | about 2.3 |
+
+Sums over 30 meshes of the Valence registry with 152,791 triangles.
+
+- Take the default for a fast run, or when results must be comparable with the MATLAB code. The command prints how many boundary vertices were lost.
+- Take `--preserve-boundary` (Python: `run_pipeline(tri, preserve_boundary=True)`) when the coast must stay exact, or when you want fewer and more regular quads and can wait longer.
 
 [Back to top](#table-of-contents)
 
@@ -106,7 +122,7 @@ set -a; . ./.env; set +a; quadmesh --from-registry Block_O.14 -o out.14
 - The conversion adds points, some of them on the boundary. Post-processing also moves and merges interior vertices.
 - The nodes get new numbers, so the output has no open or land boundary segments (NOPE and NBOU blocks). Define these segments again before you run a model. The command warns about this, `run_pipeline` does not.
 - Quads along the boundary have the lowest quality ([#90](https://github.com/domattioli/quadmesh/issues/90)). A quad with a corner of 180 degrees or more can stay; a `RuntimeWarning` says how many.
-- Keeping every boundary vertex takes about two to five times as long as `preserve_boundary=False` (command: `--no-preserve-boundary`), and up to seven times where tiny triangles lie next to large ones. With `False`, the cleanup may delete boundary vertices, as the MATLAB code does.
+- By default the cleanup may delete boundary vertices. `--preserve-boundary` prevents that, but takes about two to five times as long, and up to seven times where tiny triangles lie next to large ones.
 
 [Back to top](#table-of-contents)
 

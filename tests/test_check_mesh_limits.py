@@ -89,6 +89,10 @@ def test_wall_without_thickness_in_the_input_is_no_defect(mod):
     t = np.array([[0, 1, 8], [0, 8, 9], [9, 8, 2], [9, 2, 3], [4, 5, 6], [4, 6, 7]])
     out = _out([[0, 1, 8, 9], [9, 8, 2, 3], [4, 5, 6, 7]], p)
     assert mod.missed(mod.measure(p, t, out)) == []
+    # One side of the wall loses its vertex; the other side has one at the same place.
+    moved = p.copy()
+    moved[7] = (1, .9)
+    assert "boundary_vertices_lost" in mod.missed(mod.measure(p, t, _out(out.connectivity_list, moved)))
 
 
 def test_two_files_with_one_name_are_both_reported(mod, tmp_path, monkeypatch, capsys):

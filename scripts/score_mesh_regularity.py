@@ -170,7 +170,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("meshes", nargs="*", help="fort.14 files or names of bundled meshes")
     ap.add_argument("--mode", choices=("preserve", "matlab", "raw"), default="preserve",
-                    help="run_pipeline as it is (every boundary vertex kept), with "
+                    help="run_pipeline with preserve_boundary=True, with "
                          "preserve_boundary=False, or tri2quad alone")
     ap.add_argument("--json", help="write the scores to this file")
     ap.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="show two saved results")

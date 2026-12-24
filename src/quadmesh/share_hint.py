@@ -5,8 +5,7 @@ from __future__ import annotations
 import os
 import sys
 
-# TODO: the valence-intake repo does not exist yet. Update this URL once it does.
-SHARE_URL = "https://github.com/domattioli/valence-intake/issues/new?template=share-mesh.yml"
+SHARE_URL = "https://github.com/domattioli/QuADMESH/blob/main/docs/share-your-mesh.md"
 ENV_VAR = "QUADMESH_NO_SHARE_HINT"
 
 _hint_shown = False

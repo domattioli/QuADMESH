@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Callable, Optional, Tuple
 
 import numpy as np
@@ -36,12 +37,13 @@ class InteriorTriangleError(RuntimeError):
         super().__init__(
             f"QuADMESH+ output has {len(self.rows)} interior triangle(s) "
             f"(no edge on the domain boundary); rows {shown}{more}; the first is "
-            f"near x={x:.6g}, y={y:.6g}. Check the input there with "
-            "quadmesh.validation.validate_mesh_elements(mesh, "
-            "forbid_interior_triangles=False): triangles that overlap, are turned "
-            "over or have almost no area must be mended. If it is valid, let the "
-            "element size change more slowly there. Then convert again. The "
-            "output is in the attribute 'mesh' of this error"
+            f"near x={x:.6g}, y={y:.6g}. This is a limit of the conversion and "
+            "can happen with a valid input, where the size of the triangles "
+            "changes very fast. Let the size change more slowly there, then convert "
+            "again. Triangles that overlap, are turned over or have almost no area "
+            "can cause it too; quadmesh.validation.validate_mesh_elements(mesh, "
+            "forbid_interior_triangles=False) finds those in the input. The output "
+            "is in the attribute 'mesh' of this error"
         )
 
 
@@ -69,6 +71,24 @@ def interior_triangle_rows(mesh: CHILmesh) -> list:
         i for i, el in enumerate(elems)
         if len(el) == 3 and not any(count[e] == 1 for e in edges(el))
     ]
+
+
+def _warn_flat_quads(mesh: CHILmesh) -> None:
+    """Say how many quads of the final mesh have a corner of 180 degrees or more, or no
+    area. An earlier step can only speak of its own result."""
+    from .convexify import nonconvex_rows
+    conn = np.asarray(mesh.connectivity_list)
+    if conn.ndim != 2 or conn.shape[1] != 4:
+        return
+    order = np.sort(conn, axis=1)
+    rows = np.flatnonzero((order[:, 1:] != order[:, :-1]).all(axis=1) & (order[:, 0] >= 0))
+    flat = rows[nonconvex_rows(conn[rows], mesh.points)] if rows.size else rows
+    if flat.size:
+        x, y = np.asarray(mesh.points)[conn[flat[0]], :2].mean(axis=0)
+        warnings.warn(
+            f"{flat.size} quad(s) of the output are not strictly convex or have no area; "
+            f"the first is row {flat[0]}, near x={x:.6g}, y={y:.6g}",
+            RuntimeWarning, stacklevel=3)
 
 
 def _poor_quads(mesh: CHILmesh) -> Tuple[np.ndarray, int]:
@@ -148,7 +168,7 @@ def run_pipeline(
     truss_smooth: bool = False,
     truss_fh=None,
     refuse_boundary_merge: bool = False,
-    preserve_boundary: bool = True,
+    preserve_boundary: bool = False,
     fan_valence4: bool = False,
 ) -> CHILmesh:
     """Convert a triangle mesh into a quad mesh: ``create_quad_domain``,
@@ -171,22 +191,25 @@ def run_pipeline(
         truss_fh: Callable or None. Target edge length for ``truss_smoother``.
         refuse_boundary_merge: True leaves a leftover triangle with two or three
             boundary edges as a triangle, so the output can be a mixed mesh.
-        preserve_boundary: Keep every boundary vertex of the input mesh, so that
-            coast and islands stay exactly as they are. With ``polygon`` the
-            outline of the selected part stays, its cut line included. The layer
-            sweep is evened out before the cleanup, so the run takes about two to
+        preserve_boundary: False (default) works like MATLAB: the cleanup may
+            delete boundary vertices, so coast and small islands can lose detail.
+            True keeps every boundary vertex of the input mesh. With ``polygon``
+            the outline of the selected part stays, its cut line included. The
+            layer sweep is evened out before the cleanup, so the mesh has fewer
+            quads and more vertices with four quads, but the run takes about two to
             five times as long, and longer when the triangle size changes very
             fast. The step does not run with ``fan_valence4``,
             ``refuse_boundary_merge``, ``max_outer_iter=0`` or
             ``do_post_process=False``; the vertices stay in these cases too.
-            False works like MATLAB: faster, and the cleanup may delete boundary
-            vertices.
         fan_valence4: True closes a leftover triangle on an interior ring edge with
             a fan around a new vertex of valence 4, not with a split of the edge.
 
     Returns:
         The quad mesh. A triangle at the boundary can stay where a new vertex has no
         valid place; in our tests this happened only to meshes without layers.
+
+    Warns:
+        RuntimeWarning: quads of the output are not strictly convex or have no area.
 
     Raises:
         ValueError: ``mesh`` holds a quad or a triangle row that is padded another
@@ -236,4 +259,5 @@ def run_pipeline(
     bad = interior_triangle_rows(quad)
     if bad:
         raise InteriorTriangleError(quad, bad)
+    _warn_flat_quads(quad)
     return quad

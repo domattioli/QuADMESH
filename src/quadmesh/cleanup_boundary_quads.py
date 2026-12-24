@@ -220,12 +220,28 @@ def vertices_at(mesh: CHILmesh, points) -> tuple[np.ndarray, np.ndarray]:
 
     pts = np.asarray(mesh.points, dtype=float)[:, :2]
     wanted = np.atleast_2d(np.asarray(points, dtype=float))[:, :2]
-    span = float(np.linalg.norm(np.ptp(pts, axis=0)))
-    tol = 1e-9 * span + 4.0 * np.finfo(float).eps * float(np.abs(pts).max())
-    hits = cKDTree(pts).query_ball_point(wanted, tol)
+    hits = cKDTree(pts).query_ball_point(wanted, _tolerance(mesh))
     vertex_mask = np.zeros(len(pts), dtype=bool)
     vertex_mask[[v for hit in hits for v in hit]] = True
     return vertex_mask, np.array([bool(hit) for hit in hits], dtype=bool)
+
+
+def _tolerance(mesh: CHILmesh) -> float:
+    """Largest distance at which two points count as one."""
+    pts = np.asarray(mesh.points, dtype=float)[:, :2]
+    span = float(np.linalg.norm(np.ptp(pts, axis=0)))
+    return 1e-9 * span + 4.0 * np.finfo(float).eps * float(np.abs(pts).max())
+
+
+def points_on_boundary(mesh: CHILmesh, points) -> np.ndarray:
+    """Which of the ``(n, 2)`` ``points`` have a boundary vertex of ``mesh``.
+
+    Same tolerance as ``vertices_at``.
+    """
+    from scipy.spatial import cKDTree
+
+    wanted = np.atleast_2d(np.asarray(points, dtype=float))[:, :2]
+    return cKDTree(boundary_points(mesh)).query(wanted)[0] <= _tolerance(mesh)
 
 
 def _protected_mask(mesh: CHILmesh, protected_points) -> np.ndarray:
