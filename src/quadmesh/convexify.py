@@ -12,8 +12,8 @@ The layer sweep leaves two kinds of non-convex quads:
   200 degrees counts as 160.
 
 ``convexify_quads`` (mesh in, mesh out) and ``convexify_arrays`` (arrays in,
-arrays out) accept any conforming quad mesh. They re-cut a small patch around each such quad. The outline of
-the patch never changes and every new quad is strictly convex, so the new quads
+arrays out) accept any conforming quad mesh. They re-cut a small patch around
+each such quad. The outline of the patch never changes and every new quad is strictly convex, so the new quads
 tile the patch exactly: no hole, no overlap, no hanging node, same area, and no
 vertex moves. All new vertices are inside the patch, so the domain boundary is
 not split either.
@@ -29,6 +29,8 @@ from typing import Dict, Iterable, Iterator, List, NamedTuple, Optional, Sequenc
 import numpy as np
 
 from chilmesh import CHILmesh
+
+from ._rows import quad_row_mask
 
 # A corner whose sine is at or below this is not strictly convex. The value is
 # far below any usable corner and far above the rounding error of a midpoint.
@@ -449,20 +451,6 @@ def convexify_arrays(
     out = mesh.table(quads)
     remaining = len(nonconvex_rows(out, points))
     return out, points, ConvexifyReport(len(bad), remaining, recuts, new_vertices)
-
-
-def quad_row_mask(conn: np.ndarray) -> np.ndarray:
-    """True for the rows with four distinct vertices.
-
-    A triangle in a four-column table repeats a vertex (``[a, b, c, c]``) or is
-    padded with a negative id (``[a, b, c, -1]``); both give False, and so does
-    every row of a three-column table.
-    """
-    conn = np.asarray(conn)
-    if conn.ndim != 2 or conn.shape[1] != 4:
-        return np.zeros(len(conn), dtype=bool)
-    ids = np.sort(conn, axis=1)
-    return (ids[:, 0] >= 0) & (np.diff(ids, axis=1) != 0).all(axis=1)
 
 
 def convexify_quads(mesh: CHILmesh, protected: Optional[Iterable[int]] = None) -> CHILmesh:
