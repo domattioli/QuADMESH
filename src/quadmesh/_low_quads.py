@@ -3,11 +3,14 @@
 The FEM smoother spaces vertices evenly and does not look at the shape of the
 elements. Vertices that a convex re-cut placed for shape (``convexify``) are
 pulled off their place, and the small quads around them get a corner close to 0
-or 180 degrees. Two local steps repair that, and neither can fold an element or
-lower the worst corner of the mesh:
+or 180 degrees. Two local steps repair that. Neither lowers the worst corner of
+the mesh, makes a strictly convex element non-convex, or turns a simple polygon
+into one that crosses itself. The input may hold darts; if all its elements are
+simple polygons that cover the domain once, so are those of the result:
 
 * ``lift_worst_corners`` moves one interior vertex at a time, and only to a
-  place where the worst corner of the elements around it is better.
+  place where the worst corner of the elements around it is better and every
+  one of them is a simple polygon with a positive area.
 * ``recut_low_quads`` cuts the patch around a quad again. It is for a quad with a
   nearly straight corner between two boundary edges: both edges are fixed, so no
   move can help, but a second quad at that vertex can.
@@ -23,7 +26,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
-from .cleanup_boundary_quads import LOW_QUALITY, _protected_mask, corner_sines
+from .cleanup_boundary_quads import LOW_QUALITY, _protected_mask, bad_corners, corner_sines
 from .convexify import _choose, _QuadPatches
 
 # Moves stop once the elements around a vertex have at least this worst corner.
@@ -38,29 +41,43 @@ _DIRECTIONS = np.column_stack([np.cos(_TURNS), np.sin(_TURNS)])
 _SMALLEST_STEP = 1e-3
 
 
-def _worst_at(xy: np.ndarray, rows: np.ndarray, v: int, places: np.ndarray) -> np.ndarray:
+def _worst_at(
+    xy: np.ndarray, rows: np.ndarray, v: int, places: np.ndarray, allowed: np.ndarray
+) -> np.ndarray:
     """Worst corner over ``rows`` with vertex ``v`` at each of ``places``.
 
-    Rounded, so that equal places tie on every machine and the first one wins.
+    ``-inf`` where an element has more than its ``allowed`` number of
+    ``bad_corners``. Rounded, so that equal places tie on every machine and the
+    first one wins.
     """
     moved = np.concatenate([xy, places])
     trial = np.repeat(rows[None], len(places), axis=0)
     at = np.broadcast_to(len(xy) + np.arange(len(places))[:, None, None], trial.shape)
     trial = np.where(trial == v, at, trial)
-    worst = corner_sines(moved, trial.reshape(-1, rows.shape[1])).min(axis=1)
-    return np.round(worst.reshape(len(places), -1).min(axis=1), 9)
+    sines = corner_sines(moved, trial.reshape(-1, rows.shape[1])).reshape(len(places), len(rows), -1)
+    valid = (bad_corners(sines) <= allowed).all(axis=1)
+    return np.where(valid, np.round(sines.min(axis=(1, 2)), 9), -np.inf)
 
 
 def _best_place(xy: np.ndarray, rows: np.ndarray, v: int, target: float) -> np.ndarray:
     """Where vertex ``v`` gives the elements ``rows`` around it a better worst
-    corner: pattern search from its own place, until ``target`` is reached."""
+    corner: pattern search from its own place, until ``target`` is reached.
+
+    A place counts only when every strictly convex element stays so and every
+    other one is a simple polygon with a positive area. The worst corner alone
+    does not ensure that: next to a dart it is below 0 already, and a neighbour
+    could turn over as long as its corners are less bad than that of the dart.
+    The other vertices of the elements stay, so these cannot overlap then.
+    """
     place = xy[v].copy()
-    best = float(_worst_at(xy, rows, v, place[None])[0])
+    sines = corner_sines(xy, rows)
+    allowed = np.minimum(bad_corners(sines), 1)
+    best = round(float(sines.min()), 9)
     reach = float(np.hypot(*(xy[np.unique(rows)] - place).T).max())
     step = 0.5 * reach
     while best < target and step > _SMALLEST_STEP * reach:
         places = place + step * _DIRECTIONS
-        worst = _worst_at(xy, rows, v, places)
+        worst = _worst_at(xy, rows, v, places, allowed)
         k = int(np.argmax(worst))
         if worst[k] > best:
             best, place = float(worst[k]), places[k]
@@ -79,9 +96,11 @@ def lift_worst_corners(
         xy: ``(p, 2)`` coordinates. They are not changed.
         fixed: True for the vertices that must not move.
 
-    A move changes only the elements around its vertex and never lowers the worst
-    corner among them. So the worst corner of the mesh never drops and a strictly
-    convex mesh stays strictly convex.
+    A move changes only the elements around its vertex. It never lowers the worst
+    corner among them, and none of them stops being strictly convex or a simple
+    polygon (``_best_place``). So the worst corner of the mesh never drops, a
+    strictly convex mesh stays strictly convex, and a valid mesh with darts stays
+    valid: same area, no overlap.
     """
     xy = np.array(xy, dtype=float)
     around: dict[int, list[int]] = {}
@@ -151,8 +170,9 @@ def improve_low_quads(mesh: CHILmesh, recut: bool = True, protected_points=None)
     stay. Returns a new mesh without layers, or ``mesh`` itself when there is
     nothing to do.
     """
-    conn = np.asarray(mesh.connectivity_list, dtype=int)
-    points = np.asarray(mesh.points, dtype=float).copy()
+    # Copies: CHILmesh turns clockwise rows around in the array that it is given.
+    conn = np.array(mesh.connectivity_list, dtype=int)
+    points = np.array(mesh.points, dtype=float)
     if conn.shape[1] != 4 or not len(conn):
         return mesh
     fixed = _protected_mask(mesh, protected_points)
