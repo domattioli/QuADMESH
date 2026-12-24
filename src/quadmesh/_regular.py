@@ -40,6 +40,7 @@ RELAX_SWEEPS = 5
 # the largest outline that may get a new vertex inside.
 PATCH_QUADS = 4
 RECUTS_TRIED = 8
+CLOSED_TRIED = 3
 STAR_CORNERS = 10
 # Longest walk along the outline, and the cost that it may run up on the way.
 WALK = 8
@@ -73,6 +74,13 @@ class QuadNet:
         self.next_row = 0
         self.undo: list = []
         self.failed: Set[tuple] = set()  # cuts that were tried in vain
+        self.table = np.zeros(0)  # valence costs for 0 to 15 quads, one block for each kind of vertex
+        self.block: Dict[Tuple[int, bool], int] = {}
+        # Known until something changes nearby:
+        self.price: Dict[int, float] = {}  # cost of a quad where it is now
+        self.joined: Dict[int, List[int]] = {}  # vertices at the edges of a vertex
+        self.cell: Dict[int, frozenset] = {}  # vertices of the quads at a vertex
+        self.wide: Dict[int, frozenset] = {}  # quads at the cell of a vertex
         for q in np.asarray(quads, int).tolist():
             self._add(tuple(q))
         self.ahead = {a: b for a, b in self.left if (b, a) not in self.left}  # along the outline
@@ -97,6 +105,7 @@ class QuadNet:
 
     def _drop(self, r: int) -> None:
         q = self.rows.pop(r)
+        self.price.pop(r, None)
         a, b, c, d = q
         for e in ((a, b), (b, c), (c, d), (d, a)):
             if self.left.get(e) == r:
@@ -113,13 +122,41 @@ class QuadNet:
 
     def around(self, v: int) -> List[int]:
         """Vertices joined to ``v`` by an edge."""
+        out = self.joined.get(v)
+        if out is None:
+            out = self.joined[v] = self._neighbours(v, [self.rows[r] for r in self.at[v]])
+        return out
+
+    @staticmethod
+    def _neighbours(v: int, quads: List[Row]) -> List[int]:
         out = set()
-        for r in self.at[v]:
-            q = self.rows[r]
+        for q in quads:
             k = q.index(v)
             out.add(q[k - 1])
-            out.add(q[(k + 1) % 4])
+            out.add(q[k - 3])
         return sorted(out)
+
+    def _cell(self, v: int) -> frozenset:
+        out = self.cell.get(v)
+        if out is None:
+            out = self.cell[v] = frozenset(w for r in self.at.get(v, ()) for w in self.rows[r])
+        return out
+
+    def _wide(self, v: int) -> frozenset:
+        out = self.wide.get(v)
+        if out is None:
+            out = self.wide[v] = frozenset().union(*(self.at[w] for w in self._cell(v)))
+        return out
+
+    def _forget(self, touched: Iterable[int]) -> None:
+        """Call this before the quads at the vertices ``touched`` change."""
+        for v in touched:
+            for w in self._cell(v):
+                self.wide.pop(w, None)
+        for v in touched:
+            self.cell.pop(v, None)
+            self.wide.pop(v, None)
+            self.joined.pop(v, None)
 
     def off(self, v: int) -> bool:
         """Is ``v`` irregular, or a vertex of the outline that may go?"""
@@ -129,15 +166,20 @@ class QuadNet:
     def relax(self, sweeps: int = 20) -> None:
         """Move every inner vertex to the mean of its neighbours, ``sweeps`` times."""
         joined = [(v, self.around(v)) for v in sorted(self.at) if self.at[v] and v not in self.ahead]
-        xy = self.xy
+        self.price.clear()
+        self._average(joined, self.xy, sweeps)
+
+    @staticmethod
+    def _average(joined, xy, sweeps: int) -> None:
         for _ in range(sweeps):
             for v, nb in joined:
                 sx = sy = 0.0
                 for w in nb:
-                    p = xy[w]
-                    sx += p[0]
-                    sy += p[1]
-                xy[v] = (sx / len(nb), sy / len(nb))
+                    x, y = xy[w]
+                    sx += x
+                    sy += y
+                n = len(nb)
+                xy[v] = (sx / n, sy / n)
 
     # -- cost ------------------------------------------------------------------
 
@@ -148,51 +190,58 @@ class QuadNet:
         d = n - 4
         return d * d + (3.0 if n < 3 else 0.0)
 
-    @staticmethod
-    def shape_cost(p0, p1, p2, p3) -> float:
-        ax, ay = p1[0] - p0[0], p1[1] - p0[1]
-        bx, by = p2[0] - p1[0], p2[1] - p1[1]
-        cx, cy = p3[0] - p2[0], p3[1] - p2[1]
-        dx, dy = p0[0] - p3[0], p0[1] - p3[1]
+    def costs_at(self, v: int) -> int:
+        """Where the valence costs of ``v`` for 0 to 15 quads start in ``table``."""
+        kind = (self.ideal.get(v, 0), v in self.keep)
+        if kind not in self.block:
+            self.block[kind] = len(self.table)
+            self.table = np.r_[self.table, [self.valence_cost(v, n) for n in range(16)]]
+        return self.block[kind]
+
+    def quad_cost(self, q: Row, xy, size) -> float:
+        """Shape of the quad and length of its edges. An inner edge counts half, for
+        its other quad counts the rest."""
+        i, j, k, m = q
+        x0, y0 = xy[i]
+        x1, y1 = xy[j]
+        x2, y2 = xy[k]
+        x3, y3 = xy[m]
+        ax, ay, bx, by = x1 - x0, y1 - y0, x2 - x1, y2 - y1
+        cx, cy, dx, dy = x3 - x2, y3 - y2, x0 - x3, y0 - y3
         a, b, c, d = hypot(ax, ay), hypot(bx, by), hypot(cx, cy), hypot(dx, dy)
         if a == 0.0 or b == 0.0 or c == 0.0 or d == 0.0:
             worst = -1.0
         else:
             worst = min((ax * by - ay * bx) / (a * b), (bx * cy - by * cx) / (b * c),
                         (cx * dy - cy * dx) / (c * d), (dx * ay - dy * ax) / (d * a))
-        if worst >= 0.8:
-            return 0.0
-        cost = 0.8 - worst
-        if worst < 0.3:
-            cost += LOW * (0.3 - worst)
-            if worst <= 1e-6:
-                cost += 3.0
+        cost = 0.0
+        if worst < 0.8:
+            cost = 0.8 - worst
+            if worst < 0.3:
+                cost += LOW * (0.3 - worst)
+                if worst <= 1e-6:
+                    cost += 3.0
+        si, sj, sk, sm = size[i], size[j], size[k], size[m]
+        rim = self.ideal
+        for r, u, v in ((2.0 * a / (si + sj), i, j), (2.0 * b / (sj + sk), j, k),
+                        (2.0 * c / (sk + sm), k, m), (2.0 * d / (sm + si), m, i)):
+            if r < 0.7:
+                t = SHORT * (0.7 - r) + 0.1
+            elif r > 1.4:
+                t = LONG * (r - 1.4)
+            else:
+                continue
+            cost += t if u in rim and v in rim else 0.5 * t
         return cost
 
-    @staticmethod
-    def length_cost(pa, pb, twice) -> float:
-        """``twice``: sum of the wanted sizes at both ends."""
-        r = 2.0 * hypot(pa[0] - pb[0], pa[1] - pb[1]) / twice
-        if r < 0.7:
-            return SHORT * (0.7 - r) + 0.1
-        return LONG * (r - 1.4) if r > 1.4 else 0.0
-
-    def _place_cost(self, quads: Iterable[Row], xy, size) -> float:
-        """Shape of the quads and length of their edges."""
-        cost = 0.0
-        edges = set()
-        for q in quads:
-            a, b, c, d = q
-            cost += self.shape_cost(xy[a], xy[b], xy[c], xy[d])
-            for e in ((a, b) if a < b else (b, a), (b, c) if b < c else (c, b),
-                      (c, d) if c < d else (d, c), (d, a) if d < a else (a, d)):
-                if e not in edges:
-                    edges.add(e)
-                    cost += self.length_cost(xy[e[0]], xy[e[1]], size[e[0]] + size[e[1]])
+    def _price(self, r: int) -> float:
+        cost = self.price.get(r)
+        if cost is None:
+            cost = self.price[r] = self.quad_cost(self.rows[r], self.xy, self.size)
         return cost
 
     def cost(self) -> float:
-        return self._place_cost(self.rows.values(), self.xy, self.size) + sum(
+        return sum(map(self._price, self.rows)) + sum(
             self.valence_cost(v, len(rs)) for v, rs in self.at.items() if rs)
 
     # -- trying a change ---------------------------------------------------------
@@ -202,7 +251,6 @@ class QuadNet:
         """The change that replaces the quads ``dead`` by ``rows``, or None when it
         breaks the mesh or gains less than ``least``."""
         dead, rows = tuple(sorted(dead)), tuple(rows)
-        deadset = set(dead)
         ring: Dict[int, List[Row]] = {}  # quads around each touched vertex, after
         for q in rows:
             for v in q:
@@ -213,29 +261,32 @@ class QuadNet:
         gain = 0.0
         gone = set()
         for v in touched:
+            now = after = len(ring.get(v, ()))
             rs = self.at.get(v)
             if rs:
-                gain += self.valence_cost(v, len(rs))
-                stay = [self.rows[r] for r in rs if r not in deadset]
-                if stay:
-                    ring.setdefault(v, []).extend(stay)
-            if v in ring:
-                gain -= self.valence_cost(v, len(ring[v]))
+                now = len(rs)
+                after += now - len(rs.intersection(dead))
+                gain += self.valence_cost(v, now)
+            if after:
+                gain -= self.valence_cost(v, after)
             else:
                 gone.add(v)
-        if gone & self.keep:
+        if not gone.isdisjoint(self.keep):
             return None
+        before = frozenset().union(*map(self._wide, touched)).union(dead)
+        gain += sum(map(self._price, sorted(before)))
+        if gain < least:
+            return None  # even perfect shapes would not be enough
 
-        alive = touched - gone
-        near = set(alive)
-        for v in alive:
+        for v in touched - gone:
+            quads = ring.setdefault(v, [])
+            quads += [self.rows[r] for r in self.at.get(v, ()) if r not in dead]
             outs, ins = set(), set()
-            for q in ring[v]:
+            for q in quads:
                 k = q.index(v)
-                outs.add(q[(k + 1) % 4])
+                outs.add(q[k - 3])
                 ins.add(q[k - 1])
-                near.update(q)
-            if len(outs) != len(ring[v]) or len(ins) != len(ring[v]):
+            if len(outs) != len(quads) or len(ins) != len(quads):
                 return None
             if v in self.ahead:
                 a, b = self.ahead[v], self.behind[v]
@@ -248,52 +299,30 @@ class QuadNet:
             elif outs != ins or len(outs) < 3:
                 return None  # a hole, or two quads that share two edges
 
-        before = {r for v in near | gone for r in self.at.get(v, ())}
-        gain += self._place_cost([self.rows[r] for r in before], self.xy, self.size)
-        if gain < least:
-            return None  # even perfect shapes would not be enough
-
-        # New places.
-        n0 = len(self.xy)
-        now = dict(hint or {})
-        now.update({n0 + k: p for k, p in enumerate(new)})
-        joined = []
-        for v in sorted(near):
-            if v not in ring:
-                ring[v] = [self.rows[r] for r in self.at[v] if r not in deadset]
-            if v not in self.ahead:
-                nb = set()
-                for q in ring[v]:
-                    k = q.index(v)
-                    nb.add(q[k - 1])
-                    nb.add(q[(k + 1) % 4])
-                joined.append((v, sorted(nb)))
-        after = {q for v in near for q in ring[v]}
-        for q in after:
-            for w in q:
-                if w not in now:
-                    now[w] = self.xy[w]
-        for _ in range(RELAX_SWEEPS):
-            for v, nb in joined:
-                sx = sy = 0.0
-                for w in nb:
-                    p = now[w]
-                    sx += p[0]
-                    sy += p[1]
-                now[v] = (sx / len(nb), sy / len(nb))
-
-        size = self.size
-        if new:
-            size = {v: self.size[v] for v in now if v < n0}
-            for v, nb in joined:
-                if v >= n0:
-                    old = [w for w in nb if w < n0]
-                    size[v] = sum(self.size[w] for w in old) / len(old)
-        gain -= self._place_cost(after, now, size)
-        if gain < least:
-            return None
-        return _Change(gain, dead, rows, {v: now[v] for v, _ in joined if v < n0},
-                       tuple(now[n0 + k] for k in range(len(new))))
+        # Move the vertices to new places, look at the cost, and move them back.
+        near = touched.union(*map(self._cell, touched)) - gone
+        joined = [(v, self._neighbours(v, ring[v]) if v in ring else self.around(v))
+                  for v in sorted(near) if v not in self.ahead]
+        xy, size, n0 = self.xy, self.size, len(self.xy)
+        old = {v: xy[v] for v, _ in joined if v < n0}
+        xy.extend(new)
+        for v, place in (hint or {}).items():
+            xy[v] = place
+        for v, nb in joined[len(old):]:
+            nb = [w for w in nb if w < n0]
+            size.append(sum(size[w] for w in nb) / len(nb))
+        self._average(joined, xy, RELAX_SWEEPS)
+        change = None
+        for q in (*rows, *(self.rows[r] for r in sorted(before.difference(dead)))):
+            gain -= self.quad_cost(q, xy, size)
+            if gain < least:
+                break
+        else:
+            change = _Change(gain, dead, rows, {v: xy[v] for v in old}, tuple(xy[n0:]))
+        for v, place in old.items():
+            xy[v] = place
+        del xy[n0:], size[n0:]
+        return change
 
     def apply(self, c: _Change) -> Set[int]:
         """Do the change. Returns the vertices whose place or quads changed."""
@@ -303,14 +332,15 @@ class QuadNet:
         touched = {v for q in c.rows for v in q}
         for r in c.dead:
             touched.update(self.rows[r])
+        self._forget(touched)
+        for r in c.dead:
             self._drop(r)
         for p in c.new:
             self.xy.append(p)
             self.size.append(0.0)
         for q in c.rows:
             self._add(q)
-        for v, p in c.moved.items():
-            self.xy[v] = p
+        self._move(c.moved)
         for v in range(n0, len(self.xy)):
             nb = [w for w in self.around(v) if w < n0]
             self.size[v] = sum(self.size[w] for w in nb) / len(nb)
@@ -324,6 +354,12 @@ class QuadNet:
         self.undo.append(undo)
         return touched | set(c.moved)
 
+    def _move(self, places: Dict[int, Place]) -> None:
+        for v, p in places.items():
+            self.xy[v] = p
+            for r in self.at[v]:
+                self.price.pop(r, None)
+
     def revert(self) -> None:
         """Take the last change back."""
         n0, dead, rows, moved, off = self.undo.pop()
@@ -331,15 +367,24 @@ class QuadNet:
             self.ahead[b] = self.behind[a] = v
             self.ahead[v], self.behind[v] = a, b
             self.ideal[v] = ideal
+        self._forget({v for r in rows for v in self.rows[r]}.union(*(q for _, q in dead)))
         for r in rows:
             self._drop(r)
         for r, q in dead:
             self._put(r, q)
-        for v, p in moved.items():
-            self.xy[v] = p
+        self._move(moved)
         for v in range(n0, len(self.xy)):
             del self.at[v]
         del self.xy[n0:], self.size[n0:]
+
+    def closing(self, a: int, c: int, b: int, d: int) -> float:
+        """What the valences cost more when a quad is closed so that its corners
+        ``a`` and ``c`` become one."""
+        n = [len(self.at[v]) for v in (a, c, b, d)]
+        one = c if c in self.ahead else a
+        return (self.valence_cost(one, n[0] + n[1] - 2) - self.valence_cost(a, n[0]) - self.valence_cost(c, n[1])
+                + self.valence_cost(b, n[2] - 1) - self.valence_cost(b, n[2])
+                + self.valence_cost(d, n[3] - 1) - self.valence_cost(d, n[3]))
 
     def merge(self, pairs: Iterable[Tuple[int, int]], least: float = 1e-6) -> Optional[_Change]:
         """The change that makes one vertex of each pair and removes the quads that
@@ -469,14 +514,17 @@ def _ways(n: int) -> _Ways:
 
 def _patches(net: QuadNet, v: int, most: int):
     """Patches of two to ``most`` quads that hold a quad at ``v``, one list for each
-    size: the quads and the outline, without a vertex inside."""
-    last = {(r,): net.rows[r] for r in sorted(net.at[v])}
+    size: the quads, the outline and the number of the quads at each of its corners.
+    No patch has a vertex inside."""
+    last = {(r,): (net.rows[r], (1, 1, 1, 1)) for r in sorted(net.at[v])}
     out = []
     for _ in range(most - 1):
-        grown: Dict[Tuple[int, ...], Row] = {}
-        for rows, loop in last.items():
+        grown: Dict[Tuple[int, ...], Tuple[Row, Row]] = {}
+        for rows, (loop, count) in last.items():
+            n = len(loop)
             for k, u in enumerate(loop):
-                r = net.left.get((loop[(k + 1) % len(loop)], u))
+                e = k + 1 if k + 1 < n else 0
+                r = net.left.get((loop[e], u))
                 if r is None or r in rows:
                     continue
                 key = tuple(sorted((*rows, r)))
@@ -484,65 +532,66 @@ def _patches(net: QuadNet, v: int, most: int):
                     continue
                 q = net.rows[r]
                 i = q.index(u)
-                x, y = q[(i + 1) % 4], q[(i + 2) % 4]
+                x, y = q[i - 3], q[i - 2]
                 if x not in loop and y not in loop:
-                    grown[key] = (*loop[: k + 1], x, y, *loop[k + 1:])
+                    more = list(count)
+                    more[k] += 1
+                    more[e] += 1
+                    more[k + 1:k + 1] = (1, 1)
+                    grown[key] = (*loop[: k + 1], x, y, *loop[k + 1:]), tuple(more)
         last = grown
         if not grown:
             break
-        out.append(list(grown.items()))
+        out.append([(rows, *rest) for rows, rest in grown.items()])
     return out
 
 
-def _recuts(net: QuadNet, v: int, tried: int, least: float) -> List[_Change]:
-    """Changes that cut a patch at ``v`` again: the ``tried`` best ones for the
-    valences, with their real gain."""
-    ranked = []
+def _recuts(net: QuadNet, v: int, best: Optional[_Change], least: float) -> Optional[_Change]:
+    """The better one of ``best`` and the best change that cuts a patch at ``v`` again.
+    ``RECUTS_TRIED`` cuts with the best valences get a full trial."""
+    groups, gains = [], []
+    now: Dict[int, int] = {}  # where the valence cost of a vertex is in the table
     for group in _patches(net, v, PATCH_QUADS):
-        loops = [loop for _, loop in group]
-        n = len(loops[0])
+        n = len(group[0][1])
         ways = _ways(n)
-        top = int(ways.count.max()) + 1
-        costs = np.empty((len(group), n, top))
-        now = np.empty(len(group))
-        for p, (rows, loop) in enumerate(group):
-            inside = [0] * n
-            for r in rows:
-                for w in net.rows[r]:
-                    inside[loop.index(w)] += 1
-            total = 0.0
-            for k, w in enumerate(loop):
-                m = len(net.at[w])
-                total += net.valence_cost(w, m)
-                m -= inside[k]
-                costs[p, k] = [net.valence_cost(w, m + c) for c in range(top)]
-            now[p] = total
-        gain = now[:, None] - costs[:, np.arange(n), ways.count].sum(axis=2) - ways.inner
-        for p, i in np.argwhere(gain > min(-0.5, least)).tolist():
-            ranked.append((-float(gain[p, i]), n, p, i, group[p]))
-    ranked.sort(key=lambda t: t[:4])
-    out: List[_Change] = []
-    for g, n, _, i, (rows, loop) in ranked:
-        if tried == 0:
+        for w in {w for _, loop, _ in group for w in loop}.difference(now):
+            now[w] = net.costs_at(w) + len(net.at[w])
+        here = np.array([[now[w] for w in loop] for _, loop, _ in group])[:, None]
+        then = here - np.array([count for _, _, count in group])[:, None] + ways.count
+        gains.append(net.table.take(here).sum(axis=2) - net.table.take(then).sum(axis=2) - ways.inner)
+        groups.append((group, ways))
+    if not gains:
+        return best
+    start = np.cumsum([0, *(g.size for g in gains)])
+    gain = np.concatenate([g.ravel() for g in gains])
+    good = np.flatnonzero(gain > min(-0.5, least))
+    tried = 0
+    for at in good[np.argsort(-gain[good], kind="stable")].tolist():
+        if tried == RECUTS_TRIED:
             break
-        ways = _ways(n)
-        if g == 0 and ways.sets[i] == {frozenset(loop.index(w) for w in net.rows[r]) for r in rows}:
+        g = int(np.searchsorted(start, at, side="right")) - 1
+        group, ways = groups[g]
+        p, i = divmod(at - int(start[g]), len(ways.cells))
+        rows, loop, _ = group[p]
+        n, value = len(loop), float(gain[at])
+        if value == 0 and ways.sets[i] == {frozenset(loop.index(w) for w in net.rows[r]) for r in rows}:
             continue  # the quads as they are
-        key = (rows, i, g, least)
+        key = (rows, i, value, least)
         if key in net.failed:
             continue
-        tried -= 1
+        tried += 1
         new = ()
-        if ways.inner[i] or any(n in c for c in ways.cells[i]):
+        if any(n in c for c in ways.cells[i]):
             ends = {loop[c[(c.index(n) + 1) % 4]] for c in ways.cells[i] if n in c}
             new = ((sum(net.xy[w][0] for w in ends) / len(ends), sum(net.xy[w][1] for w in ends) / len(ends)),)
         ids = (*loop, len(net.xy))
-        c = net.attempt(rows, [tuple(ids[k] for k in cell) for cell in ways.cells[i]], new, least)
-        if c is None:
+        c = net.attempt(rows, [tuple(ids[k] for k in cell) for cell in ways.cells[i]], new,
+                        least if best is None else best.gain)
+        if c is not None:
+            best = c
+        elif best is None:
             net.failed.add(key)
-        else:
-            out.append(c)
-    return out
+    return best
 
 
 def _opens(net: QuadNet, v: int):
@@ -568,25 +617,29 @@ def _opens(net: QuadNet, v: int):
             yield [s[0] for s in side], rows, (net.xy[v],)
 
 
-def _options(net: QuadNet, v: int, least: float) -> List[_Change]:
-    """All small changes around ``v`` that gain at least ``least``."""
-    out = _recuts(net, v, RECUTS_TRIED, least)
+def _best_step(net: QuadNet, v: int, least: float = 1e-6) -> Optional[_Change]:
+    """The small change around ``v`` that gains most, at least ``least``."""
+    best = _recuts(net, v, None, least)
+    closed = []
     for r in sorted(net.at[v]):
-        q = net.rows[r]
-        out += [net.merge([(q[0], q[2])], least), net.merge([(q[1], q[3])], least)]
-    out += [net.attempt(dead, rows, new, least) for dead, rows, new in _opens(net, v)]
-    return [c for c in out if c is not None]
+        a, b, c, d = net.rows[r]
+        closed += [(net.closing(a, c, b, d), r, (a, c)), (net.closing(b, d, a, c), r, (b, d))]
+    for _, _, pair in sorted(closed)[:CLOSED_TRIED]:
+        best = net.merge([pair], least if best is None else best.gain) or best
+    for dead, rows, new in _opens(net, v):
+        best = net.attempt(dead, rows, new, least if best is None else best.gain) or best
+    return best
 
 
-def _local_steps(net: QuadNet, todo: Optional[Set[int]] = None, rounds: int = 20) -> int:
+def _local_steps(net: QuadNet, rounds: int = 20) -> int:
     n = 0
-    todo = set(net.at) if todo is None else todo
+    todo = set(net.at)
     for _ in range(rounds):
         again: Set[int] = set()
         for v in sorted(todo):
             if v not in net.at or not net.off(v):
                 continue
-            best = max(_options(net, v, 1e-6), key=lambda c: c.gain, default=None)
+            best = _best_step(net, v)
             if best is not None:
                 again |= net.apply(best)
                 n += 1
@@ -608,9 +661,9 @@ def _walks(net: QuadNet) -> int:
         length = kept = 0
         here, seen, changed = v, set(), set()
         for _ in range(WALK):
-            options = sorted(_options(net, here, -WALK_LOSS), key=lambda c: -c.gain)
-            pick = next((c for c in options if frozenset(map(frozenset, c.rows)) not in seen), None)
-            if pick is None or total + pick.gain < -WALK_LOSS:
+            pick = _best_step(net, here, -WALK_LOSS)
+            if pick is None or total + pick.gain < -WALK_LOSS or (
+                    frozenset(map(frozenset, pick.rows)) in seen):
                 break
             seen.add(frozenset(frozenset(net.rows[r]) for r in pick.dead))
             changed |= net.apply(pick)
