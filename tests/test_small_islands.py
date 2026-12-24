@@ -2,8 +2,8 @@
 
 Smallest case of a fault seen on a real bay with 11 islands: the boundary cleanup moved
 both neighbours of a wide coast corner onto it, and an island was filled in or cut open.
-The corner angles were measured with the depth in them, so the island was lost unless the
-depth differences were large against the edge lengths.
+It put a node with depth 0 beside the island and measured the corner angles with the depth
+in them, so the island was lost where the water was shallow against the element length.
 """
 from __future__ import annotations
 
@@ -17,11 +17,15 @@ from quadmesh.pipeline import run_pipeline
 
 ISLANDS = ({7, 8, 13}, {11, 12, 17})
 
+# (depth, slope) of a plane bed under elements of length 1. Version 0.2.6 lost an island on
+# the first four and kept it on the others, with wrong depths.
+BEDS = [(0.0, 0.0), (0.1, 0.0), (0.2, 0.0), (0.02, 0.01), (0.3, 0.0), (5.0, 0.0), (2.0, 1.0)]
 
-def _bay(slope: float) -> CHILmesh:
+
+def _bay(bed: tuple[float, float]) -> CHILmesh:
     """4 x 4 unit cells, each cut from its lower left corner, without two triangles."""
     points = np.array([[i, j, 0.0] for j in range(5) for i in range(5)])
-    points[:, 2] = _depth(points, slope)
+    points[:, 2] = _depth(points, bed)
     rows = []
     for j in range(4):
         for i in range(4):
@@ -32,8 +36,9 @@ def _bay(slope: float) -> CHILmesh:
     return CHILmesh(np.array(rows), points)
 
 
-def _depth(points: np.ndarray, slope: float) -> np.ndarray:
-    return slope * (2.0 + points[:, 0] - 0.5 * points[:, 1])
+def _depth(points: np.ndarray, bed: tuple[float, float]) -> np.ndarray:
+    depth, slope = bed
+    return depth + slope * (points[:, 0] - 0.5 * points[:, 1])
 
 
 def _rings(mesh: CHILmesh) -> list[list[int]]:
@@ -57,9 +62,9 @@ def _area(mesh: CHILmesh) -> float:
 
 
 @pytest.mark.parametrize("preserve", [False, True])
-@pytest.mark.parametrize("slope", [0.0, 0.01, 1.0])
-def test_one_triangle_islands_stay(slope, preserve):
-    mesh = _bay(slope)
+@pytest.mark.parametrize("bed", BEDS)
+def test_one_triangle_islands_stay(bed, preserve):
+    mesh = _bay(bed)
     assert (_islands(mesh), _area(mesh)) == (2, pytest.approx(15.0))
 
     out = run_pipeline(mesh, preserve_boundary=preserve)
@@ -68,12 +73,12 @@ def test_one_triangle_islands_stay(slope, preserve):
     assert _area(out) == pytest.approx(15.0, abs=1e-9)
     used = np.unique(out.connectivity_list)
     points = np.asarray(out.points)[used]
-    np.testing.assert_allclose(points[:, 2], _depth(points, slope), atol=1e-9)
+    np.testing.assert_allclose(points[:, 2], _depth(points, bed), atol=1e-9)
 
 
 @pytest.mark.parametrize("preserve", [False, True])
-@pytest.mark.parametrize("slope", [0.01, 1.0])
-def test_depth_does_not_steer_the_mesh(slope, preserve):
-    flat, steep = (run_pipeline(_bay(s), preserve_boundary=preserve) for s in (0.0, slope))
-    np.testing.assert_array_equal(flat.connectivity_list, steep.connectivity_list)
-    np.testing.assert_array_equal(flat.points[:, :2], steep.points[:, :2])
+@pytest.mark.parametrize("bed", BEDS[1:])
+def test_depth_does_not_steer_the_mesh(bed, preserve):
+    dry, wet = (run_pipeline(_bay(b), preserve_boundary=preserve) for b in (BEDS[0], bed))
+    np.testing.assert_array_equal(dry.connectivity_list, wet.connectivity_list)
+    np.testing.assert_array_equal(dry.points[:, :2], wet.points[:, :2])
