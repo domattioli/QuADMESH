@@ -7,6 +7,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- `tri2quad` no longer returns quads with a corner of 180 degrees or more. A small patch around each such quad is cut again; its outline stays, and no input vertex moves (#147, #145, #140). `convex_quads=False` gives the old elements and positions.
+- Post-processing no longer folds elements or cuts domain corners, and it leaves far fewer poor quads. Boundary cleanup, vertex merge and both smoothers refuse a step that would fold a neighbor. A last step moves single interior vertices, and cuts a patch again where no move can help, to raise the worst corners (#140, #145).
+- Water depth no longer decides which boundary quads are cleaned up. The corner angle was measured in three dimensions, so on a mesh with depth many flat boundary quads stayed.
+- `tri2quad`, `post_process_routine` and `run_pipeline` return every node with the depth of the input bed. Before, inserted nodes had depth 0 and smoothed nodes kept the depth of their old position; only the command line corrected this. At a wall without thickness, where each side has its own depth, a node takes the depth of its own side.
+- `protected_points` now keeps interior vertices too, through every step of post-processing. Before, only the boundary cleanup knew the points. A point that matches no vertex, or points given without `preserve_boundary=True`, now give a warning.
+- `tri2quad` no longer leaves interior triangles in meshes with tiny elements far from the coordinate origin, for example edges of 0.1 m in degrees. Areas are now measured from a vertex of the element.
+- `repair_mesh` and `repair_chilmesh` no longer move boundary vertices (a clean 4 x 4 grid lost its corners), and they keep a step only if it adds no violation.
+- The mesh validity checker finds duplicate, inverted, collapsed and folded elements, hanging nodes, missing vertices and invalid coordinates. It no longer reports a very flat element for its own vertex.
+- `quadmesh-bench` notes appear only when the results show what they say, the stored command can be run again, and an unreadable mesh or a bad option ends with a clear message.
 - Post-processing no longer reads a triangle of a mixed mesh as a quad. CHILmesh pads a triangle row as `[a, b, c, c]` or `[a, b, c, a]`; the second form was missed, so doublet collapse could raise `StopIteration` and quad-vertex merge could damage the triangle (#138).
 - Quad-vertex merge no longer creates a folded or non-convex element. It moves the joined vertex to a position that keeps every neighbour valid, or it skips the merge (#144).
 - `fan_valence4=True` could leave an interior triangle, or a fan node with valence 3, next to a vertex split. Fans are now tracked by their node, and a stranded triangle is moved through its neighbour quads to a partner or to the ring (#133). The default path (`fan_valence4=False`) is unchanged.
@@ -18,10 +27,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - Zero interior triangles is now a hard rule of QuADMESH+ (operator ruling 2026-11-04). A leftover triangle whose only ring contact is one vertex and whose vertex splits all fail the `MIN_SINE` gates was left in place (22 triangles on WNAT_Test.14, 2 interior). `SweepContext.close_by_insertion` now closes it as MATLAB edgeInsertion CASE 1 / 2 does, with no angle gate: the new vertex goes 1/3 along one ring edge and `b` moves 1/3 along the other (edgeInsertion.m:L63-L67, L132-L133). An original domain-boundary vertex is never moved; a candidate that would invert an element is rejected.
 
 ### Added
+- `convex_quads` option on `tri2quad` (default `True`), and `quadmesh.convexify.convexify_quads`, which makes the quads of any conforming quad or mixed mesh strictly convex.
+- `scripts/score_mesh_validity.py` scores converted meshes without using the converter.
 - `quadmesh.quad_prep` and `quadmesh.quad_layers`, moved from ADMESH (operator ruling 2026-11-11: quad preparation lives in QuADMESH). `smooth_for_quadrangulation` nudges a triangulation toward right-isoceles before fusion; import it as `quadmesh.quad_prep.smooth_for_quadrangulation` or `from quadmesh import smooth_for_quadrangulation`. `quad_layers` is a prototype and is not exported at top level. 2D `np.cross` calls in `quad_layers` were replaced by an explicit expression for NumPy 2 compatibility. QuADMESH still does not depend on ADMESH.
 - `run_pipeline` raises `InteriorTriangleError` (importable from `quadmesh`) when its output holds an interior triangle; `quadmesh.interior_triangle_rows` lists them.
 
 ### Changed
+- **Default output differs from 0.2.6.** `run_pipeline` and `tri2quad` return other elements and more of them, because every quad is now strictly convex and fewer boundary vertices are removed. Element counts and quality numbers that other projects recorded with the defaults, such as the MADMESHing benchmark, have to be measured again.
+- `tri2quad` raises `ValueError` for a mesh that holds quads. Before, it read three vertices of each quad and returned half of the area without an error. It also refuses triangle rows with a padding that CHILmesh cannot read: a row in a table with four columns has to be `[a, b, c, a]` or `[a, b, c, c]`.
+- `validate_mesh_elements` reports a mesh with varying depth as a note (`NON_PLANAR_MESH`), not as a violation. Its new keyword `forbid_interior_triangles` (default `True`) can switch off the two rules about interior triangles.
+- The layer sweep and post-processing keep their bookkeeping at the size of the layer and peel layers once per run (#137). The output is the same.
 - Edge identification builds each layer at the size of the layer, not of the whole mesh. All layers of an 80,000-triangle mesh take 1.6 s instead of 16.4 s (#137). The output is the same.
 - Minimum Python is now 3.11. Python 3.10 reached end of life in October 2026.
 
