@@ -326,39 +326,77 @@ def not_best(table):
 
 
 HOW_TO_READ = """\
+Elements:
+
 - SICN: Gmsh minSICN, negative for a folded element. SJ: signed smallest corner sine.
+  For a non-convex quad (only QuadriFlow rows) the sign of SICN holds, but its size
+  depends on the node order. Use SJ there.
 - SICN, SJ and angles rate the quads only. Triangles left are counted apart.
 - The input triangles have their own table. Their scales differ from quad scales
   (an ideal triangle has SJ 0.866). Do not rank across them.
-- QuADMESH needs a triangle mesh first. 4 of the 10 meshes are examples of CHILmesh.
-- On `structured` every tool is near perfect; QuADMESH only merges halves back.
-- QuadriFlow gets no size field, only a face count.
-- The optimizer can make a mesh worse.
 - Corners: ends of the straight sides of the input outline.
 - Input boundary points lost: matters only when boundary nodes are fixed, for example
   by a neighbour mesh or forcing data.
-- Seconds: median, one thread, meshing only. `with triangle input time` adds the ADMESH
-  time, for rows that need triangles. ADMESH runs its own Python loop inside that time,
-  which is large on east_coast_us.
-- Table 2 seconds: the optimizer only, timed once.
-- QuADMESH and `Gmsh Blossom, same triangles` are not tuned to an element count.
-- The other rows search one size factor for input triangles / 2 elements. Only sizes
-  without a fault count; if there is none, the note says so.
 - Status: `corners lost`, `folded`, or `overlap` (an edge used twice in one direction,
   or element areas that do not add up to the area inside the mesh's own boundary).
   A row can have more than one.
 - The sentences under each table compare all measured quad rows, also rows with a fault.
-- Curved outlines: every input point where the outline bends is a corner. That stops
-  direct tools from coarsening the boundary on `donut` and on the annulus meshes, so rows
-  more than 10 % off the target there are a result of this rule, not a fault of the tool.
-  The default mode of QuADMESH loses corners on curved outlines by design.
+- The optimizer can make a mesh worse. In the notes, `not_improved` counts elements,
+  triangles included, whose smallest corner sine did not rise. `worse` is the part of
+  them where it fell.
+
+Element counts:
+
+- QuADMESH and `Gmsh Blossom, same triangles` get one run and no count search.
+- The other rows search one size factor for input triangles / 2 elements. They get
+  several tries and the first size without a fault within 10 % is kept. Failed tries are
+  not listed. If there is no size without a fault, the note says so.
+- Gmsh and HOHQMesh take the local size from the input triangles, so they are not free
+  of that input either. QuadriFlow gets no size field, only a face count.
+- Every input point where the outline bends is a corner. This rule, the split of each
+  side by the all-quad modes, and the size factor limit of 4 keep some searched rows
+  more than 10 % above the target. Some would come nearer with a larger factor. Do not
+  read those counts as a limit of the tool.
+- Counts differ up to about four times on `annulus` and `donut`. Quality is not
+  comparable at equal size there.
+
+Time:
+
+- Seconds: median of 3, one thread, no process start or import. Each includes the
+  tool's own data loading; HOHQMesh also file input and output. The size search is not
+  included. Repeat runs differed by up to about 1.7 times. Small differences mean nothing.
+- QuADMESH needs a triangle mesh first. `with triangle input time` adds the ADMESH time
+  for rows that need triangles.
+- On `coast_island` and `east_coast_us` the domain is a slow Python distance function of
+  this benchmark. It takes about 80 % and over 99 % of the ADMESH time there. Do not use
+  those times to judge ADMESH or the rows that need triangles.
+- Table 2 seconds: the optimizer only, timed once.
+
+Limits of the comparison:
+
+- 4 of the 10 meshes are examples of CHILmesh, a dependency of QuADMESH, and
+  `coast_island` comes from the tests of QuADMESH. The outline of `east_coast_us` is a
+  thinned example of HOHQMesh.
+- `structured` is an easy case: QuADMESH only merges halves back into the original
+  rectangles.
+- Gmsh and HOHQMesh get curved outlines as short straight lines, not as their native
+  curves, and must keep every bend. That is a handicap on `annulus`, `donut`,
+  `unit_disk` and `admesh_annulus`.
+- The default mode of QuADMESH may delete boundary vertices. It loses corners on those
+  four meshes and at the cut corners of `block_o`.
+- QuadriFlow remeshes 3D surfaces and does not promise to keep outline corners. No size
+  was without a fault on any mesh. It is outside its intended use here; its rows show
+  that, not its quality. It was used through the third-party wrapper pyQuadriFlow.
 
 ## History of the method
 
 - A second reader found fairness faults, corrected before any full run: the Gmsh node
   moves were off, the element count search accepted broken meshes, every outline point
   was forced on Gmsh, and SICN had no sign for folded elements.
-- Trials used `unit_disk`, `notched_rectangle` and `donut` only.
+- Settings and measures were committed before the full run and not changed after it.
+  This text was corrected after a second reading of the results; no number changed.
+- Trials used `unit_disk`, `notched_rectangle` and `donut`. The input size of `l_shape`
+  was also adjusted before the full run, to get an even triangle count.
 - ADMESH is version 1.2.0 of the PyPI package `admesh2d`."""
 
 
