@@ -99,10 +99,10 @@ CONVERSIONS = {
     "tri2quad": tri2quad,
     "tri2quad, sweep only": lambda m: tri2quad(m, convex_quads=False),
     "tri2quad, fan": lambda m: tri2quad(m, fan_valence4=True),
-    "pipeline": run_pipeline,
+    "pipeline": lambda m: run_pipeline(m, preserve_boundary=True),
     "pipeline, boundary may change": lambda m: run_pipeline(m, preserve_boundary=False),
-    "pipeline, fan": lambda m: run_pipeline(m, fan_valence4=True),
-    "pipeline, truss": lambda m: run_pipeline(m, truss_smooth=True),
+    "pipeline, fan": lambda m: run_pipeline(m, preserve_boundary=True, fan_valence4=True),
+    "pipeline, truss": lambda m: run_pipeline(m, preserve_boundary=True, truss_smooth=True),
     "pipeline, no post-process": lambda m: run_pipeline(m, do_post_process=False),
     "post-process, repair": lambda m: post_process_routine(
         tri2quad(m, convex_quads=False), repair=True),
@@ -140,7 +140,7 @@ def _det(u, v):
     return u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0]
 
 
-def _assert_nodes_on_surface(out, points, triangles) -> None:
+def _assert_nodes_on_surface(out, points, triangles, least=21) -> None:
     """A node that is still in its place keeps its depth to the last bit. Every
     other node lies on a triangle that holds it, checked one by one."""
     given = {(x, y): z for x, y, z in points.tolist()}
@@ -159,14 +159,16 @@ def _assert_nodes_on_surface(out, points, triangles) -> None:
         depths = (weights[holds] * corners[holds, :, 2]).sum(axis=1)
         assert len(depths) and np.abs(depths - z).min() < 1e-9
         moved += 1
-    assert kept > 50 and moved >= 4  # the sweep adds 4 vertices to structuredMesh1
+    assert kept > 50 and moved >= least
 
 
 @pytest.mark.parametrize("how", [k for k in CONVERSIONS if k != "post-process, repair"])
 @pytest.mark.parametrize("name", MESHES)
 def test_bumpy_bed_is_the_surface_of_the_input_triangles(name, how):
     mesh, out = _converted(name, "bumpy", how)
-    _assert_nodes_on_surface(out, np.asarray(mesh.points), mesh.connectivity_list[:, :3])
+    # The sweep alone adds 4 vertices to the donut and moves none.
+    least = 4 if (name, how) == ("donut_domain.fort.14", "tri2quad, sweep only") else 21
+    _assert_nodes_on_surface(out, np.asarray(mesh.points), mesh.connectivity_list[:, :3], least)
 
 
 @pytest.mark.parametrize("repair", [False, True])

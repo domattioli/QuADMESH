@@ -81,10 +81,10 @@ def _tri_grid(nx, ny, seed=0):
     return CHILmesh(tris, pts, grid_name="grid")
 
 
-def _notched_grid(nx, ny):
+def _notched_grid(nx, ny, seed=0):
     """``_tri_grid`` without every fifth triangle at the lower side: the sweep finds
     leftover triangles, so its vertex splits and the cleanup have work to do."""
-    grid = _tri_grid(nx, ny)
+    grid = _tri_grid(nx, ny, seed)
     tris = grid.connectivity_list[:, :3]
     middle = grid.points[tris][:, :, :2].mean(axis=1)
     low = np.flatnonzero((np.sort(grid.points[tris][:, :, 1], axis=1)[:, :2] == 0).all(axis=1))
@@ -172,7 +172,7 @@ def test_layer_sweep_builds_sub_meshes_at_layer_size(work, nx, ny):
     the rest covers the result mesh with its inserted vertices. Passing the
     parent's points to every layer costs layers * V instead.
     """
-    domain = _tri_grid(nx, ny)
+    domain = _notched_grid(nx, ny)
     n = domain.n_verts
     work.vertices = work.tree_builds = 0
     out = tri2quad_routine(domain)
@@ -191,7 +191,7 @@ def test_layer_sweep_builds_adjacency_at_layer_size(work, nx, ny):
     and the result mesh is built once. Rebuilding the parent's tables for each
     layer costs layers * elements instead.
     """
-    domain = _tri_grid(nx, ny)
+    domain = _notched_grid(nx, ny)
     work.adjacency_rows = 0
     out = tri2quad_routine(domain)
     assert out.n_elems < domain.n_elems
@@ -216,7 +216,7 @@ def test_layer_adjacency_gives_the_paths_of_the_whole_mesh(monkeypatch, kwargs):
         layers.append(li)
 
     monkeypatch.setattr(_tri_removal.SweepContext, "sync", checked_sync)
-    domain = _tri_grid(24, 17, seed=5)
+    domain = _notched_grid(24, 17, seed=5)
     tri2quad_routine(domain, **kwargs)
     assert set(layers) == set(range(domain.n_layers))
 
@@ -315,7 +315,7 @@ def test_fan_rules_look_only_at_the_neighbours_of_a_pair(monkeypatch, n):
 
 @pytest.mark.parametrize("keep", [False, True])
 def test_run_pipeline_returns_mesh_with_fresh_layers(keep):
-    _assert_fresh_layers(run_pipeline(_tri_grid(12, 9, seed=3), preserve_boundary=keep))
+    _assert_fresh_layers(run_pipeline(_notched_grid(12, 9, seed=3), preserve_boundary=keep))
 
 
 @pytest.mark.parametrize("with_layers", [True, False])
