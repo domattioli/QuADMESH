@@ -1,0 +1,60 @@
+# Settings of scripts/compare_meshers.py. Committed before the first full run.
+# Do not change them after results are seen.
+
+[run]
+timeout_s = 300          # per tool and mesh, size search included
+repeats = 3              # timed runs; the median is reported
+count_tolerance = 0.10   # direct tools: elements within 10 % of input triangles / 2
+factor_min = 0.25        # bracket of the global size factor
+factor_max = 4.0
+factor_steps = 14        # most bisection steps
+point_tolerance = 1e-6   # lost boundary point, as a share of the bounding box diagonal
+
+[optimizer]              # table 2, the same for every quad mesh
+methods = ["Laplace2D", "Relocate2D"]
+iterations = 10
+
+[meshes]
+bundled = ["annulus", "donut", "structured", "block_o"]   # chilmesh examples, triangles as they are
+admesh = ["unit_disk", "l_shape", "notched_rectangle", "admesh_annulus", "coast_island", "east_coast_us"]
+
+[admesh_sizes]           # h_max given to admesh.triangulate
+unit_disk = 0.1
+l_shape = 0.1
+notched_rectangle = 0.07
+admesh_annulus = 0.08
+coast_island = 0.16
+east_coast_us = 0.5
+
+[admesh]
+seed = 0
+east_coast_simplify = 0.1   # thins the 2000 outline points before meshing (degrees)
+coast_fallback = [0.16, 0.10, 5]   # arguments of coast() in tests/test_without_valence.py
+
+[quadmesh]
+method = "quadmesh+"     # run_pipeline defaults; row 3 adds preserve_boundary=True
+
+[gmsh_blossom]
+algorithm = 8            # Frontal-Delaunay for quads
+recombination = 1        # Blossom with RecombineAll = 1; rows 4 and 5
+
+[gmsh_packing]
+algorithm = 9            # Packing of Parallelograms
+recombination = 3        # Blossom full-quad
+
+[hohqmesh]
+smoother = "LinearAndCrossbarSpring"
+smoother_iterations = 25
+background_quantile = 0.95   # background grid size = factor * this quantile of the local size
+refine_below = 0.8           # refinement centre where local size < this * that quantile
+centre_spacing = 1.5         # least distance between centres, in local sizes
+centre_width = 1.5           # w of a centre, in local sizes
+max_centres = 300
+
+[quadriflow]
+seed = 0
+preserve_boundary = true
+preserve_sharp = false
+adaptive_scale = false
+aggressive_sat = false
+minimum_cost_flow = false
