@@ -1,6 +1,6 @@
 # QuADMESH C++ port (MVP)
 
-A C++17 port of the QuADMESH `tri2quad` pipeline. The Python package in `src/quadmesh/` stays the maintained implementation and the oracle. This directory is excluded from the wheel and the sdist.
+A C++17 port of the QuADMESH `tri2quad` pipeline. The Python package in `src/quadmesh/` stays the maintained implementation and the oracle. The port is behind it: the layer sweep gives the same elements as Python with `convex_quads=False`, but the convexity re-cut and the present post-processing are missing. `PORTING_NOTES.md` lists what is ported, what is not and the known differences. This directory is excluded from the wheel and the sdist.
 
 ## Build
 
@@ -25,8 +25,7 @@ The options mirror `python -m quadmesh.cli`. `--polygon` is not supported. On fa
 ## Compare with the Python oracle
 
 ```bash
-cpp/build/dump_driver --out <dir> --in .scratch/cpp-port/ground_truth/meshes --mesh Block_O
-cpp/build/diff_tool --cpp <dir> --oracle .scratch/cpp-port/ground_truth/expected --mesh Block_O
+python tests/python_oracle/oracle.py compare cpp/build --rand 200
 ```
 
-`PORTING_NOTES.md` maps Python and CHILmesh names to their C++ equivalents and lists the deliberate differences.
+This needs a Python environment with `quadmesh` installed. `ctest` compares the port with the output stored in `tests/python_oracle/cases/` and needs no Python. `PORTING_NOTES.md` has the details and maps Python and CHILmesh names to their C++ equivalents.

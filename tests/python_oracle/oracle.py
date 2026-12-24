@@ -36,22 +36,18 @@ from quadmesh.tri2quad import tri2quad_routine
 CASE_DIR = Path(__file__).resolve().parent / "cases"
 
 #: Stage name -> keywords of ``tri2quad_routine``. The convexity re-cut is off
-#: in every stage because the C++ port does not have it. The stages whose name
-#: starts with "flat" get a mesh without skeleton layers. Only there do the
-#: global matcher and the passes for boundary triangles have work to do: the
-#: layer sweep closes every triangle itself.
+#: in every stage because the C++ port does not have it. A mesh without skeleton
+#: layers is no stage: there the C++ matcher breaks ties in another order, see
+#: ``docs/adr/0001-cpp-port-tie-order-and-triangle-marker.md``.
 STAGES: dict[str, dict] = {
     "match": {"remove_boundary_tris": False},
     "core": {},
     "refuse": {"refuse_boundary_merge": True},
     "no_edge_removal": {"can_remove_edges": False},
-    "flat_match": {"remove_boundary_tris": False, "point_insert": False},
-    "flat_core": {},
-    "flat_squeeze": {"minimize_boundary_change": False},
 }
 
 #: Stage name -> options of the C++ command line tool. "match" goes through
-#: ``dump_driver``. The programs cannot run the "flat" stages, see ``cases/``.
+#: ``dump_driver``.
 CLI_FLAGS: dict[str, list[str]] = {
     "core": [],
     "refuse": ["--refuse-boundary-merge"],
@@ -66,8 +62,7 @@ def convert(points: np.ndarray, triangles: np.ndarray, stage: str) -> tuple[np.n
     """Points (n, 2) and element rows of ``tri2quad`` for one stage. A quad row
     has four vertices and a triangle row three."""
     pts = np.c_[np.asarray(points, float)[:, :2], np.zeros(len(points))]
-    mesh = CHILmesh(np.array(triangles, dtype=int), pts, grid_name="oracle",
-                    compute_layers=not stage.startswith("flat"))
+    mesh = CHILmesh(np.array(triangles, dtype=int), pts, grid_name="oracle")
     return result(tri2quad_routine(mesh, convex_quads=False, **STAGES[stage]))
 
 
@@ -173,13 +168,16 @@ def save_case(name: str, points, triangles) -> Path:
 def unstable_stages(points, triangles, trials: int = 8) -> list[str]:
     """Stages whose elements or points jump when every coordinate moves by a
     relative 1e-13. Such a result hangs on a tie that another platform can break
-    the other way, so it cannot be a stored case."""
+    the other way, so it cannot be a stored case. Equal coordinates move
+    together, which keeps the straight sides of the domain straight."""
     rng = np.random.default_rng(0)
     points = np.asarray(points, float)[:, :2]
+    values, where = np.unique(points, return_inverse=True)
+    where = where.reshape(points.shape)
     bad = []
     for stage in STAGES:
         want = convert(points, triangles, stage)
-        moved = (points * (1 + 1e-13 * rng.uniform(-1, 1, points.shape)) for _ in range(trials))
+        moved = ((values * (1 + 1e-13 * rng.uniform(-1, 1, len(values))))[where] for _ in range(trials))
         if any(difference(convert(p, triangles, stage), want) for p in moved):
             bad.append(stage)
     return bad

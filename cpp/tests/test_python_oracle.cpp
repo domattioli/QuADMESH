@@ -34,12 +34,7 @@ Tri2QuadOptions options_of(const std::string& stage) {
         o.refuse_boundary_merge = true;
     } else if (stage == "no_edge_removal") {
         o.can_remove_edges = false;
-    } else if (stage == "flat_match") {
-        o.remove_boundary_tris = false;
-        o.point_insert = false;
-    } else if (stage == "flat_squeeze") {
-        o.minimize_boundary_change = false;
-    } else if (stage != "core" && stage != "flat_core") {
+    } else if (stage != "core") {
         FAIL("stage without C++ options: " << stage);
     }
     return o;
@@ -49,7 +44,7 @@ Tri2QuadOptions options_of(const std::string& stage) {
 
 TEST_CASE("tri2quad gives the stored Python elements", "[tri2quad][oracle]") {
     const auto files = case_files();
-    REQUIRE(files.size() >= 8);
+    REQUIRE(files.size() >= 7);
     for (const fs::path& f : files) {
         const json::Value c = json::parse_file(f);
         std::vector<Point> pts;
@@ -58,8 +53,7 @@ TEST_CASE("tri2quad gives the stored Python elements", "[tri2quad][oracle]") {
         for (const auto& t : c["triangles"].as_int_matrix()) tris.push_back(make_tri(t[0], t[1], t[2]));
         for (const auto& [stage, want] : c["stages"].obj) {
             DYNAMIC_SECTION(f.stem().string() << " " << stage) {
-                const bool layers = stage.rfind("flat", 0) != 0;
-                const Mesh in(pts, tris, "oracle", MeshOptions{true, layers});
+                const Mesh in(pts, tris, "oracle", MeshOptions{true, true});
                 const Mesh out = tri2quad(in, options_of(stage));
                 std::vector<Elem> rows;
                 for (const auto& r : want["elements"].as_int_matrix())

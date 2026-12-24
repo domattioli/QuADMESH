@@ -1,4 +1,95 @@
-# Porting notes: CHILmesh API used by QuADMESH and its C++ equivalent
+# Porting notes
+
+## What is ported
+
+State of 2026-12-24. The Python source it is measured against is commit 21c312c.
+
+| Part | Python | State in C++ |
+|---|---|---|
+| Layer sweep | `tri2quad_routine(convex_quads=False)`, `_tri_removal.py`, `identify_edges.py`, `_match_quadmesh_plus.py` | Ported. Same elements in the same order, points within 1e-9, see "Parity" |
+| Point insertion next to a boundary triangle | `_point_insert_tri_pairs` | Ported (three quads per pair) |
+| `.14` reader and writer, layers, adjacency | CHILmesh | Ported |
+| Post-processing | `post_process.py` and the modules it calls | Ported from commit 29f8077. Python has changed it since, C++ has not followed |
+
+## What is missing
+
+| Part | Python | Effect in C++ |
+|---|---|---|
+| Convexity re-cut, on by default in Python | `convexify.py`, `convex_quads=True` | Quads with a straight corner on the boundary and non-convex quads inside stay in the output |
+| Guarded post-processing | `post_process.py`, `cleanup_boundary_quads.py`, `quad_vertex_merge.py`, `doublet_collapse.py` after 29f8077 | Post-processing can fold elements and can move or remove more boundary vertices than Python does |
+| Fan around a new node | `fan_valence4=True` | No such option |
+| Depth of inserted nodes | `depth.py` | An inserted node gets depth 0 instead of the depth of the input bed |
+| Areas measured from a vertex | commit 6af7598, five places in the sweep | Rounding only. The sign of the area of a tiny element far from the origin can be wrong |
+| Triangle rows with padding | `_rows.py`: `[a, b, c, a]` and `[a, b, c, c]` are triangles, wrong padding raises `ValueError` | The reader takes every row of four vertices as a quad, so `tri2quad` refuses the mesh with exit code 2 |
+| Check for interior triangles | `InteriorTriangleError` in `pipeline.py` | The program does not check its output |
+| Partial conversion | `--polygon` | Refused |
+
+## Parity
+
+The parity claim covers `tri2quad` on meshes with skeleton layers, before
+post-processing, with `convex_quads=False`. The command line programs always
+compute the layers. `LIVE_RESULT`
+
+Known differences and the smallest input found for each. `random_mesh(seed,
+cells)` is the function in `tests/python_oracle/oracle.py`; "differs" counts 43
+meshes of 1 to 18 triangles, compared with Python at commit b257eb3.
+
+| Difference | Smallest input | C++ | Python | Differs |
+|---|---|---|---|---|
+| Convexity re-cut missing | one triangle (0,0) (1,0) (0,1), `--no-post-process` | 1 quad with a straight corner | 5 quads | 25 of 43 |
+| Post-processing is older | the same triangle, default options | no element at all, exit code 0 | 5 quads | 20 of 43 |
+| Depth of an inserted node | the same triangle with depths 5, 6, 7 | node 4 has depth 0 | node 4 has depth 6.5 | every inserted node |
+| Fan option missing | `random_mesh(2, 3)`, 10 triangles | 6 quads | 8 quads with `fan_valence4=True, convex_quads=False` | 24 of 43 |
+| Padded triangle row | `1 4 1 2 3 1` in a `.14` file | exit code 2 | converted | every such row |
+| No skeleton layers (library only) | `random_mesh(13, 4)`, 22 triangles, `compute_layers=False` | 3 of 12 elements differ | | 7 of 88 (up to 32 triangles) |
+
+The last row is on purpose. Without layers the global matcher does all the work.
+Python breaks its ties by the iteration order of a set, C++ by the smallest id
+(ADR 0001).
+
+A result can also change with the text of the input file. The Python sweep has
+ties that rounding to the ten decimals of a `.14` file breaks: on 16 of 40 small
+random meshes the same elements came out, but one inserted point lay up to 0.15
+of the domain size away. C++ and Python agree when both read the same file.
+
+## Tests and oracle data
+
+```bash
+# C++ against the stored Python output (part of ctest)
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/build -j
+ctest --test-dir cpp/build --output-on-failure
+
+# Python against the stored output
+pytest tests/test_python_oracle.py
+
+# Recompute the stored output after a wanted change of the Python sweep
+python tests/python_oracle/oracle.py write
+
+# Compare the programs with Python: the meshes bundled with CHILmesh, 200 random ones
+python tests/python_oracle/oracle.py compare cpp/build
+python tests/python_oracle/oracle.py compare cpp/build --rand 200
+
+# Address and undefined-behaviour sanitizers
+cmake -S cpp -B cpp/build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS"
+cmake --build cpp/build-asan -j
+ctest --test-dir cpp/build-asan --output-on-failure
+```
+
+`tests/python_oracle/cases/` holds seven small meshes with the Python output of
+four stages. `oracle.py new NAME SEED [CELLS]` adds one and refuses an input
+whose result hangs on a tie, because another platform can break it the other way.
+
+14 test cases need a second data set that is not in the repository: large meshes
+and per-stage dumps in `.scratch/cpp-port/ground_truth`, or in the directory
+named by `QUADMESH_GT_DIR`. The scripts that wrote them were never committed.
+Without the data these 14 are skipped, four more tests only print a warning for
+their mesh part, and `fort14_python_roundtrip` passes without comparing a mesh.
+The numbers they pin come from commit 29f8077, so the data would have to be
+written again before they are of use.
+
+# CHILmesh API used by QuADMESH and its C++ equivalent
 
 The C++ `quadmesh::Mesh` (`include/quadmesh/mesh.hpp`) replaces the CHILmesh
 object for `tri2quad.py`, `_tri_removal.py`, `identify_edges.py`,
@@ -71,14 +162,8 @@ checked element for element by `tests/test_mesh.cpp`, `test_layers.cpp`,
 - `Layers` carries no seed-boundary filters (`seed_boundary_kinds`,
   `seed_ibtypes`); QuADMESH never passes them.
 
-## Test data
-
-- Oracle: `CHILMESH_BACKEND=python .venv/bin/python .scratch/cpp-port/ground_truth/ref_tables.py`.
-- Paths: compile definition `QUADMESH_GT_DIR_DEFAULT` (CMake cache `QUADMESH_GT_DIR`),
-  overridden by the `QUADMESH_GT_DIR` environment variable. Missing data skips.
-- `ctest` runs `quadmesh_tests` and then `fort14_python_roundtrip`
-  (`tests/fort14_roundtrip_check.py`, needs `QUADMESH_PYTHON`, default repo `.venv`).
-- `json.hpp` / `src/util/json.cpp` is the shared minimal JSON reader for the diff tool.
+`json.hpp` and `src/util/json.cpp` hold the small JSON reader shared by the tests
+and the diff tool.
 
 ## Post-process tie site (SPEC-09)
 

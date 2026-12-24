@@ -10,6 +10,8 @@ The C++ port reimplements the CHILmesh subset QuADMESH needs, and uses the Pytho
 
 **Layers are computed once.** Python rebuilds a CHILmesh after every post-process step and so re-peels the mesh each time, but no post-process module reads layers. The port computes layers before the sweep and skips the re-peel.
 
+**Amendment, 2026-12-24.** One tie site copies the set order after all: `doublet_collapse.py`, through `cpp/include/quadmesh/cpython_set.hpp` (see `cpp/PORTING_NOTES.md`). In the sweep of a mesh with skeleton layers no comparison has found a difference that comes from set order. The global matcher, used without layers, still breaks ties by smallest ID.
+
 ## Considered options
 
 - Emulate CPython set order: exact match to Python, but brittle and slow to write.
