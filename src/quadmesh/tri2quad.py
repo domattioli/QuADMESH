@@ -29,6 +29,7 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
+from ._rows import quad_row_mask
 from .convexify import convexify_arrays, warn_remaining
 
 
@@ -1103,7 +1104,8 @@ def tri2quad_routine(
     removal, ``n_bdy >= 2`` tris are truncated.
 
     Args:
-        domain: Triangular CHILmesh to convert.
+        domain: Triangular CHILmesh to convert. A four-column table is fine as
+            long as every row is a padded triangle.
         can_remove_edges: Allow boundary-edge collapse (squeeze) for ``n_bdy``
             == 1 leftover tris. If False, those tris are dropped instead.
         parent: Original parent mesh; only used to inherit ``grid_name``.
@@ -1140,6 +1142,9 @@ def tri2quad_routine(
             layer sweep as it is, bit for bit, which holds quads with a straight
             corner on the boundary and darts inside.
 
+    Raises:
+        ValueError: ``domain`` holds a quadrilateral, or ``method`` is unknown.
+
     Warns:
         RuntimeWarning: ``convex_quads`` is on and some quads could not be made
             strictly convex. That happens only for a quad whose outline crosses
@@ -1149,6 +1154,15 @@ def tri2quad_routine(
         A new CHILmesh of quads (quad-pure by default), or quads plus residual
         boundary triangles (padded) when ``remove_boundary_tris`` is False.
     """
+    n_quads = int(quad_row_mask(domain.connectivity_list).sum())
+    if n_quads:
+        # The code below reads three vertices per row, so half of every quad
+        # would be lost without a word.
+        raise ValueError(
+            f"the mesh holds {n_quads} quadrilateral element(s); "
+            "only a triangular mesh can be converted"
+        )
+
     if parent is None:
         parent = domain
 
