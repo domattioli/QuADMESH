@@ -61,3 +61,13 @@ def test_repair_keeps_the_dart_that_fits_its_neighbours():
     conn = np.array([[0, 1, 2, 3], [0, 1, 3, 2], [1, 2, 3, 1]])
     out, _ = repair_mesh(conn, pts)
     assert set(range(4)) <= set(out.ravel().tolist())
+
+
+def test_repair_does_not_cut_away_a_quad_that_holds_an_extra_triangle():
+    """A square and one of its halves overlap. Two sides are then used twice, so
+    the outline of the pair is only the other half. Repair must not remesh that:
+    it loses half the square and the corner at vertex 1 without a report."""
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=float)
+    conn = np.array([[0, 1, 2, 3], [0, 1, 2, 0]])
+    out, _ = repair_mesh(conn, pts)
+    assert set(range(4)) <= set(out.ravel().tolist())
