@@ -4,7 +4,7 @@ version = 1
 path = "**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2018-2026 Dominik Mattioli"
-SPDX-License-Identifier = "PolyForm-Noncommercial-1.0.0 AND LicenseRef-Mattioli-NoAI-Training-1.0"
+SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 path = "archive/matlab/**"

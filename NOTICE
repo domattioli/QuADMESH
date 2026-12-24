@@ -1,7 +1,10 @@
-Required Notice: Copyright (c) 2018-2026 Dominik Mattioli
-Required Notice: This software is also subject to the additional terms in LICENSE-AI.md (no AI training).
+QuADMESH
+Copyright 2018-2026 Dominik Mattioli
 
-Credits
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+Versions up to 0.2.6 keep the terms that they were released with.
+
+Parts with other terms
 
 - archive/matlab: the original MATLAB code, released under the MIT License, Copyright (c) 2018 Dominik Mattioli. See LICENSES/MIT.txt. MCSmooth.m names Dustin West as co-author. FEMSmooth.m and extdom_edges2.m were removed because their origin is not known; see archive/matlab/quadmesh/11_FEM_Smoothing/README.md.
 - cpp/third_party/eigen: Eigen 3.4.0, primarily under the Mozilla Public License 2.0 (LICENSES/MPL-2.0.txt); some files carry BSD, LGPL, Apache or MINPACK terms, see the COPYING.* files in that directory.

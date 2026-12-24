@@ -12,7 +12,7 @@ authors:
   - family-names: Kubatko
     given-names: Ethan J.
     affiliation: "Ohio State University"
-license: PolyForm-Noncommercial-1.0.0
+license: Apache-2.0
 repository-code: "https://github.com/domattioli/QuADMESH"
 url: "https://github.com/domattioli/QuADMESH"
 version: 0.3.0

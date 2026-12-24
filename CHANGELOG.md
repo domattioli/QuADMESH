@@ -7,6 +7,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 ## [0.3.0] - unreleased
 
 ### What you have to do
+- **License.** QuADMESH is now under the Apache License 2.0, so commercial use is allowed. The ban on AI training is gone; `AI-TRAINING.md` asks you not to train AI models on this code; that is a request, not a condition of the license. Versions up to 0.2.6 keep their old terms. `quadmesh` needs `chilmesh`, and versions 1.6.0 to 1.9.0 of `chilmesh` are for noncommercial use only.
 - **Install.** You need Python 3.11 or newer (3.10 before). pip installs `chilmesh` 1.6.0 or newer, below 3.
 - **Choose a mode.** The default may still delete boundary vertices, as in MATLAB. `run_pipeline(preserve_boundary=True)` or `quadmesh --preserve-boundary` keeps them all, so coast and islands stay as they are, and now also gives more regular quads. The command prints how many boundary vertices were lost. No option gives the output of 0.2.6. The two modes side by side:
 

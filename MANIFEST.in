@@ -66,6 +66,6 @@ exclude scripts/onstart_local.sh
 global-exclude .zenodo.json
 # <<< release-ignore:end
 prune cpp
-include LICENSE-AI.md
+include AI-TRAINING.md
 include NOTICE
 recursive-include LICENSES *
