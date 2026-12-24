@@ -140,10 +140,10 @@ A change counts only when it lowers a cost: the valence of the vertices, the sha
 
 | Mesh | Quads per half input triangle | Regular inner vertices | Edges under half the input size |
 |---|---|---|---|
-| `donut_domain` | 1.79 to 1.54 | 23.2 % to 68.1 % | 28.4 % to 9.7 % |
-| `annulus_200pts` | 1.64 to 1.43 | 35.8 % to 67.1 % | 27.0 % to 13.4 % |
-| `Block_O` | 1.22 to 1.06 | 80.5 % to 91.0 % | 4.4 % to 0.8 % |
-| `structuredMesh1` | 1.06 to 1.02 | 91.8 % to 96.6 % | 4.3 % to 0.8 % |
+| `donut_domain` | 1.36 to 1.53 | 34.3 % to 73.9 % | 13.9 % to 6.4 % |
+| `annulus_200pts` | 1.48 to 1.41 | 39.6 % to 65.3 % | 26.2 % to 12.2 % |
+| `Block_O` | 1.02 to 1.02 | 81.6 % to 92.1 % | 1.2 % to 0.4 % |
+| `structuredMesh1` | 1.00 to 1.00 | 100.0 % to 100.0 % | 0.0 % to 0.0 % |
 
 Each cell gives the value without and with the pass, from `scripts/score_mesh_regularity.py --mode preserve`. `donut_domain` and `annulus_200pts` stay above 1.25 quads per half triangle, and the annulus keeps many short edges. Both domains are only a few elements wide, so most quads touch the boundary: each kept boundary edge needs a quad of its own, and a flat corner without a partner can only be opened with extra vertices. In the annulus 9.7 % of the input edges are already that short.
 
