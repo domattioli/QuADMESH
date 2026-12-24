@@ -41,6 +41,21 @@ def test_edges_are_measured_against_the_input_size():
     assert reg.score(coarse, fine)["short %"] == 100.0
 
 
+def test_long_edges_are_counted():
+    fine, _ = _grid(8, 0.25)
+    _, coarse = _grid(2)
+    s = reg.score(fine, coarse)
+    assert (s["short %"], s["fit %"], s[">1.4 %"], s[">2 %"]) == (0.0, 0.0, 100.0, 100.0)
+    # An edge of 0.5 is between 1.4 and 2 times the size, which is 0.25 to 0.36.
+    s = reg.score(fine, _grid(4, 0.5)[1])
+    assert s[">1.4 %"] == 100.0 and s[">2 %"] == 0.0
+
+
+def test_a_saved_result_without_a_column_can_still_be_compared():
+    row = reg.table([("old", {"m": {"quads": 1}}), ("new", {"m": {"quads": 2}})]).splitlines()[-1]
+    assert row.startswith("| m | 1 / 2 | - / - |")
+
+
 def test_valence_counts_inner_nodes_only_and_ignores_padding():
     hexagon = [(np.cos(a), np.sin(a)) for a in np.arange(6) * np.pi / 3]
     points = [*hexagon, (0, 0)]

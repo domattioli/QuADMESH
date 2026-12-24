@@ -23,6 +23,8 @@ Columns
     val4 %      share of the inner nodes with valence 4
     short %     share of the edges with a ratio under 0.5
     fit %       share of the edges with a ratio from 0.7 to 1.4
+    >1.4 %      share of the edges with a ratio over 1.4
+    >2 %        share of the edges with a ratio over 2
     minq medq   smallest and median quality; quality is the smallest corner sine
     <0.2 ncvx   quads with quality under 0.2; quads that are not strictly convex
     lost        input boundary nodes that are no output boundary nodes
@@ -38,7 +40,7 @@ from pathlib import Path
 import numpy as np
 
 BUNDLED = ("donut", "annulus", "block_o", "structured")
-COLUMNS = ("quads", "x tri/2", "val4 %", "short %", "fit %", "minq", "medq", "<0.2",
+COLUMNS = ("quads", "x tri/2", "val4 %", "short %", "fit %", ">1.4 %", ">2 %", "minq", "medq", "<0.2",
            "ncvx", "lost", "area %")
 
 
@@ -125,6 +127,7 @@ def score(mesh_in, mesh_out) -> dict:
     return dict(zip(COLUMNS, (
         len(quads), len(quads) / (len(before) / 2), 100 * float((val == 4).mean()) if len(val) else 0.0,
         100 * float((ratio < 0.5).mean()), 100 * float(((ratio >= 0.7) & (ratio <= 1.4)).mean()),
+        100 * float((ratio > 1.4).mean()), 100 * float((ratio > 2).mean()),
         float(q.min()), float(np.median(q)), int((q < 0.2).sum()), int((q <= 1e-9).sum()),
         len(lost), 100 * (b - a) / a), strict=True))
 
@@ -158,7 +161,7 @@ def table(runs: list[tuple[str, dict]]) -> str:
     lines = ["| mesh | " + " | ".join(COLUMNS) + " |", "|---" * (len(COLUMNS) + 1) + "|"]
     for name in runs[0][1]:
         rows = [r[name] for _, r in runs if name in r]
-        cells = [" / ".join(_cell(c, r[c]) for r in rows) for c in COLUMNS]
+        cells = [" / ".join(_cell(c, r[c]) if c in r else "-" for r in rows) for c in COLUMNS]
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
