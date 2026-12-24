@@ -1085,9 +1085,11 @@ def _quadmesh_plus_per_layer(
 
 
 def _require_triangles(conn: np.ndarray) -> None:
-    """Raise ``ValueError`` unless the first three columns of ``conn`` hold every
-    element. The code reads only those, so anything else would be lost or
-    misread without a word."""
+    """Raise ``ValueError`` unless every row of ``conn`` is a triangle that this
+    code and CHILmesh read the same way: three columns, or a fourth one that
+    repeats the first or the third vertex. The code reads only three columns, so
+    half of a quad would be lost without a word. From ``[a, b, c, b]`` CHILmesh
+    builds no edge ``c-a``, which leaves interior triangles in the output."""
     n_quads = int(quad_row_mask(conn).sum())
     if n_quads:
         raise ValueError(
@@ -1095,8 +1097,9 @@ def _require_triangles(conn: np.ndarray) -> None:
             "only a triangular mesh can be converted"
         )
     if conn.ndim == 2 and conn.shape[1] > 3:
-        ids = np.sort(conn[:, :3], axis=1)
-        wrong = np.flatnonzero((conn < 0).any(axis=1) | (ids[:, 1:] == ids[:, :-1]).any(axis=1))
+        a, b, c, last = conn[:, :4].T
+        good = (a != b) & (b != c) & (c != a) & ((last == a) | (last == c)) & (conn >= 0).all(axis=1)
+        wrong = np.flatnonzero(~good)
         if wrong.size:
             raise ValueError(
                 f"{wrong.size} triangle row(s) are padded in a way that cannot be read, "
@@ -1129,7 +1132,7 @@ def tri2quad_routine(
 
     Args:
         domain: Triangular CHILmesh to convert. A four-column table is fine as
-            long as the last column repeats a vertex of its row.
+            long as the last column repeats the first or the third vertex.
         can_remove_edges: Allow boundary-edge collapse (squeeze) for ``n_bdy``
             == 1 leftover tris. If False, those tris are dropped instead.
         parent: Original parent mesh; only used to inherit ``grid_name``.
@@ -1168,8 +1171,8 @@ def tri2quad_routine(
 
     Raises:
         ValueError: ``domain`` holds a quadrilateral or a triangle that is
-            padded another way (-1, or a vertex repeated in the first three
-            columns), or ``method`` is unknown.
+            padded another way than ``[a, b, c, a]`` or ``[a, b, c, c]``, or
+            ``method`` is unknown.
 
     Warns:
         RuntimeWarning: ``convex_quads`` is on and some quads could not be made

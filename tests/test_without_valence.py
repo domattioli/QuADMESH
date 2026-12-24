@@ -121,10 +121,10 @@ def test_output_size_and_quality_stay_where_they_are(coastal):
 
 @pytest.mark.parametrize("name", ["annulus", "donut"])
 def test_outer_layer_offers_disjoint_merges(name):
-    """The other token-free tests accept a selection that skips layer 0.
+    """``test_identify_edges.py`` asks for a merge in any layer, not in layer 0.
 
-    Not every mesh qualifies: a ring that is walked clockwise offers no merge
-    at all (docs/MAPPING.md, item 16), as on both coast meshes.
+    Not every mesh qualifies: a ring that is walked counter-clockwise offers no
+    merge at all (docs/MAPPING.md, item 16), as on both coast meshes.
     """
     sel = identify_edges_in_layer(getattr(examples, name)(), 0)
     pairs = sel.sub_mesh.adjacencies["Edge2Elem"][sel.removed_edge_ids].ravel()
@@ -133,8 +133,11 @@ def test_outer_layer_offers_disjoint_merges(name):
 
 
 def test_shift_cleanup_keeps_every_element(coastal):
-    out = cleanup_boundary_quads(coastal.raw, can_remove_edges=False)
-    assert np.array_equal(out.connectivity_list, coastal.raw.connectivity_list)
+    # Without the convex re-cut there are flat boundary quads to clean up.
+    raw = tri2quad(as_chilmesh(coastal.source), convex_quads=False)
+    assert cleanup_boundary_quads(raw).n_elems < raw.n_elems, "nothing to clean up"
+    out = cleanup_boundary_quads(raw, can_remove_edges=False)
+    assert np.array_equal(out.connectivity_list, raw.connectivity_list)
     assert val.defects(out.points, out.connectivity_list) == {}
 
 

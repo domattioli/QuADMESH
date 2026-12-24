@@ -21,8 +21,12 @@ from quadmesh.pipeline import run_pipeline
 t2q = sys.modules["quadmesh.tri2quad"]  # the package exports a function of this name
 CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
 # Quad count of the default path (fan off). af3c2ac gave 526, 872, 380;
-# #131 (valence-driven split choice) changes it to the values below.
-DEFAULT_QUADS = {"5.08_admesh": 587, "5.08_constant": 1031, "7.62_constant": 371}
+# #131 (valence-driven split choice) changed it to 587, 1031, 371.
+# #147: those meshes were not valid. They held 20, 13 and 7 quads with a corner of
+# 180 degrees or more (scaled Jacobian 0), all of them below 0.2. The re-cut in
+# ``quadmesh.convexify`` puts more quads in their place: 628, 1062, 383, of which
+# none is non-convex and none is below 0.2.
+DEFAULT_QUADS = {"5.08_admesh": 628, "5.08_constant": 1062, "7.62_constant": 383}
 
 
 def _load(name):

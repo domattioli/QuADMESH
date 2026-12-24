@@ -81,17 +81,39 @@ def corner_sines(points: np.ndarray, conn: np.ndarray) -> np.ndarray:
     return out
 
 
+def bad_corners(sines: np.ndarray) -> np.ndarray:
+    """Number of flat or reflex corners per element, from ``corner_sines``.
+
+    It tells the shape of an element: 0 is strictly convex. 1 is a dart or a quad
+    with a straight corner, still a simple polygon with a positive area. 2 or
+    more is a quad whose sides cross, a clockwise element or one without area.
+
+    When every element of a mesh has at most one, and its outline is that of the
+    domain, the elements cover the domain exactly once: their winding numbers add
+    up to that of the outline, and none of them is negative anywhere.
+    """
+    return np.count_nonzero(np.asarray(sines) <= FOLD_TOL, axis=-1)
+
+
+def gets_worse(old: np.ndarray, new: np.ndarray) -> np.ndarray:
+    """Boolean per element, from its ``corner_sines`` before and after a change:
+    did it become invalid, or more invalid?
+
+    True where an element that was strictly convex no longer is, where one that
+    was flat or reflex got a worse corner, and where one that was a simple polygon
+    is none any more. The last test is needed because a dart can cross itself
+    while its worst corner gets better.
+    """
+    before, after = old.min(axis=1), new.min(axis=1)
+    folds = (after <= FOLD_TOL) & ((before > FOLD_TOL) | (after < before - FOLD_TOL))
+    return folds | ((bad_corners(new) > 1) & (bad_corners(old) <= 1))
+
+
 def creates_fold(
     points_old: np.ndarray, rows_old: np.ndarray, points_new: np.ndarray, rows_new: np.ndarray
 ) -> np.ndarray:
-    """Boolean per element: did the change make it invalid, or more invalid?
-
-    True where an element that was strictly convex no longer is, and where an
-    element that was already flat or folded got worse.
-    """
-    old = corner_sines(points_old, rows_old).min(axis=1)
-    new = corner_sines(points_new, rows_new).min(axis=1)
-    return (new <= FOLD_TOL) & ((old > FOLD_TOL) | (new < old - FOLD_TOL))
+    """``gets_worse`` for elements given by points and rows."""
+    return gets_worse(corner_sines(points_old, rows_old), corner_sines(points_new, rows_new))
 
 
 def _angle_deg(p_corner: np.ndarray, p_a: np.ndarray, p_b: np.ndarray) -> float:
