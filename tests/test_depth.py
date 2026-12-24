@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from chilmesh import CHILmesh
 
+import _validity as ref
 from quadmesh import tri2quad
 from quadmesh.cli import main
 from quadmesh.depth import carry_depth, interpolate_depth
@@ -18,6 +19,7 @@ from quadmesh.post_process import post_process_routine
 
 SQUARE = np.array([[0, 0, 1], [2, 0, 5], [2, 2, -3], [0, 2, 4]], dtype=float)
 TRIS = np.array([[0, 1, 2], [0, 2, 3]])
+NO_ROWS = np.zeros((0, 3), dtype=int)
 
 
 def test_input_node_keeps_its_exact_depth_in_any_order():
@@ -81,7 +83,7 @@ def test_concave_quad_is_cut_inside_itself(start, turn):
     pts = np.array([[0, 0, 0], [4, 1, 0], [0, 2, 0], [1, 1, 6]], dtype=float)
     row = np.roll([0, 1, 2, 3], start)[::turn]
     source = SimpleNamespace(points=pts, connectivity_list=row[None])
-    out = SimpleNamespace(points=np.array([[2.5, 1.0, 0.0]]))
+    out = SimpleNamespace(points=np.array([[2.5, 1.0, 0.0]]), connectivity_list=NO_ROWS)
     # Halfway between the inner corner (depth 6) and the tip (depth 0).
     assert np.allclose(carry_depth(source, out).points[0, 2], 3.0)
 
@@ -189,7 +191,7 @@ def test_depth_changes_neither_places_nor_elements(how):
 
 
 def test_mesh_without_depth_is_returned_untouched():
-    out = SimpleNamespace(points=np.array([[0.5, 0.5, 0.0]]))
+    out = SimpleNamespace(points=np.array([[0.5, 0.5, 0.0]]), connectivity_list=NO_ROWS)
     before = out.points
     source = SimpleNamespace(points=SQUARE * [1, 1, 0], connectivity_list=TRIS)
     assert carry_depth(source, out).points is before
@@ -198,7 +200,7 @@ def test_mesh_without_depth_is_returned_untouched():
 def test_arrays_shared_with_the_source_are_not_written():
     """The post-process can hand back a mesh that holds the caller's arrays."""
     points = SQUARE.copy()
-    out = SimpleNamespace(points=points)
+    out = SimpleNamespace(points=points, connectivity_list=TRIS)
     source = SimpleNamespace(points=SQUARE[[0, 1, 2, 3]] + [0, 0, 1], connectivity_list=TRIS)
     carry_depth(source, out)
     assert np.array_equal(points, SQUARE)
@@ -213,3 +215,64 @@ def test_command_line_writes_the_depths_of_the_pipeline(tmp_path):
     want = run_pipeline(CHILmesh.read_from_fort14(src))
     got = CHILmesh.read_from_fort14(dst)
     assert np.allclose(got.points, want.points, rtol=0, atol=1e-6)
+
+
+# A wall without thickness: two parts share a line, each with its own nodes.
+SIDES = {
+    "one step": (lambda x, y: 1 + 0 * x, lambda x, y: 9 + 0 * x),
+    "two slopes": (lambda x, y: x + 2 * y + 1, lambda x, y: 30 - 3 * x + y),
+}
+
+
+def _two_basins(seed: int, left, right):
+    """``(mesh, x of the wall)``: a random mesh and its mirror image."""
+    points, tris = ref.random_mesh(seed)
+    wall = points[:, 0].max()
+    mirror = np.c_[2 * wall - points[:, 0], points[:, 1]]
+    bed = np.r_[np.c_[points, left(*points.T)], np.c_[mirror, right(*mirror.T)]]
+    return CHILmesh(np.r_[tris, tris[:, ::-1] + len(points)], bed), wall
+
+
+@pytest.mark.parametrize("bed", SIDES)
+@pytest.mark.parametrize("how", ["tri2quad", "tri2quad, fan", "pipeline",
+                                 "pipeline, keep boundary", "post-process, repair"])
+def test_each_side_of_a_wall_keeps_its_own_bed(how, bed):
+    """A node put on the wall lies on triangles of both sides."""
+    left, right = SIDES[bed]
+    on_wall = 0
+    for seed in (1, 9, 3):
+        mesh, wall = _two_basins(seed, left, right)
+        given = {tuple(p) for p in mesh.points[:, :2].tolist()}
+        out = CONVERSIONS[how](mesh)
+        x, y, z = np.asarray(out.points).T
+        is_right = np.zeros(len(x), dtype=bool)
+        for row in np.asarray(out.connectivity_list):
+            is_right[row] = x[row].mean() > wall
+        assert np.abs(z - np.where(is_right, right(x, y), left(x, y))).max() < 1e-9
+        on_wall += sum((wall, q) not in given for q in y[x == wall])
+    assert on_wall > 0  # otherwise there was nothing to get wrong
+
+
+def test_wall_with_nodes_at_other_places_on_each_side():
+    """An output node of the right part sits exactly on a node of the left one,
+    where the right part has an edge."""
+    source = SimpleNamespace(
+        points=np.array([[0, 1, 1], [1, 0, 1], [1, 1, 1], [1, 2, 1],
+                         [1, 0, 9], [1, 2, 9], [2, 1, 9]], dtype=float),
+        connectivity_list=np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5]]))
+    out = SimpleNamespace(
+        points=np.r_[source.points[:, :2], [[1, 1]]] @ np.eye(2, 3),
+        connectivity_list=np.array([[0, 1, 2], [0, 2, 3], [4, 6, 7], [7, 6, 5]]))
+    assert carry_depth(source, out).points[:, 2].tolist() == [1, 1, 1, 1, 9, 9, 9, 9]
+
+
+def test_reflex_corner_on_a_wall_keeps_its_side():
+    """Around the tip corner of the left part two large triangles lie beside the
+    narrow right part. The mean of their directions points into the right part."""
+    left = np.array([[0, 0], [4, 5], [-4, 5], [-1, -1], [1, -1]], dtype=float)
+    fan = [[0, 2, 3], [0, 3, 4], [0, 4, 1]]
+    right = left[[0, 1, 2]]
+    bed = np.r_[np.c_[left, np.full(5, 1.0)], np.c_[right, np.full(3, 9.0)]]
+    source = SimpleNamespace(points=bed, connectivity_list=np.array([*fan, [5, 6, 7]]))
+    out = SimpleNamespace(points=bed * [1, 1, 0], connectivity_list=source.connectivity_list)
+    assert carry_depth(source, out).points[:, 2].tolist() == bed[:, 2].tolist()
