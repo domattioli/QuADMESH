@@ -32,6 +32,18 @@ FOLD_TOL = 1e-9
 # collapse reaches 0.05; coarse curved boundaries reached 0.68.
 MAX_OUTLINE_CHANGE = 0.2
 
+# A quad whose worst corner sine is below this is poor.
+LOW_QUALITY = 0.2
+
+
+def quality_floor(points: np.ndarray, conn: np.ndarray) -> float:
+    """Worst corner that a merge may leave in elements that were better before.
+
+    Not under the worst corner of the whole mesh, so that a merge never lowers
+    it, and never under ``LOW_QUALITY``, so that no merge makes a poor element.
+    """
+    return max(LOW_QUALITY, float(corner_sines(points, conn).min()))
+
 
 def _polygon(row) -> list[int]:
     """Distinct vertices of one connectivity row, in order (padding dropped)."""
@@ -251,7 +263,7 @@ def _merge_options(
 
 
 def _merge_keeps_mesh_valid(
-    mesh: CHILmesh, elem_id: int, keep: int, drop: tuple[int, ...], bad_ids: set[int],
+    mesh: CHILmesh, elem_id: int, keep: int, drop: tuple[int, ...], floor: float,
     must_improve: bool = False,
 ) -> bool:
     """Check that deleting ``elem_id`` and merging ``drop`` into ``keep`` is safe.
@@ -262,13 +274,9 @@ def _merge_keeps_mesh_valid(
     vertex still has exactly one boundary edge going out (no pinch, no closed
     hole).
 
-    One exception: another bad boundary quad (``bad_ids``) may get worse as long
-    as it does not cross itself (at most one corner that is not convex). It is
-    collapsed next; without this, two bad quads side by side on a curved
-    boundary refuse each other for ever.
-
-    With ``must_improve`` the worst corner of the elements around the merge,
-    the deleted quad included, must also get better.
+    The worst corner of the elements around the merge, the deleted quad
+    included, may drop, but not below ``floor`` (``quality_floor``); where it was
+    lower already, not at all. With ``must_improve`` it must rise.
     """
     near = set().union(*(mesh.get_vertex_elements(int(v)) for v in (keep, *drop)))
     rows = sorted(int(e) for e in near if int(e) != elem_id)
@@ -280,15 +288,13 @@ def _merge_keeps_mesh_valid(
     if any(len(_polygon(a)) != len(_polygon(b)) for a, b in zip(after, before, strict=True)):
         return False
 
-    if must_improve:
-        old = min(corner_sines(mesh.points, before).min(),
-                  corner_sines(mesh.points, mesh.connectivity_list[[elem_id]]).min())
-        if corner_sines(mesh.points, after).min() <= old:
-            return False
-    for i in np.flatnonzero(creates_fold(mesh.points, before, mesh.points, after)):
-        not_convex = corner_sines(mesh.points, after[i:i + 1]) <= FOLD_TOL
-        if rows[i] not in bad_ids or np.count_nonzero(not_convex) > 1:
-            return False
+    old = min(corner_sines(mesh.points, before).min(),
+              corner_sines(mesh.points, mesh.connectivity_list[[elem_id]]).min())
+    new = corner_sines(mesh.points, after).min()
+    if new < min(floor, old) or (must_improve and new <= old):
+        return False
+    if creates_fold(mesh.points, before, mesh.points, after).any():
+        return False
 
     out_ends: list[int] = []
     in_ends: list[int] = []
@@ -337,7 +343,7 @@ def cleanup_boundary_quads(
         # sees unmodified rows; a refused quad claims nothing, else it would
         # block its neighbours on every pass.
         around = _boundary_neighbours(mesh)
-        bad_ids = {item[0] for item in bad}
+        floor = quality_floor(mesh.points, mesh.connectivity_list)
         claimed: set[int] = set()
         deleted: list[int] = []
         for elem_id, corner, opposing, ci, verts, _p_prev, _p_next in bad:
@@ -352,7 +358,7 @@ def cleanup_boundary_quads(
             for keep, drop in options:
                 matlab_form = keep == corner and opposing not in drop
                 if _merge_keeps_mesh_valid(
-                    mesh, elem_id, keep, drop, bad_ids, must_improve=not matlab_form
+                    mesh, elem_id, keep, drop, floor, must_improve=not matlab_form
                 ):
                     rows = sorted(near)
                     block = new_rows[rows]

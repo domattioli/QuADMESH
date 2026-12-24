@@ -11,6 +11,7 @@ Pipeline:
             doublet_collapse -> quad_vertex_merge
         cleanup_boundary_quads
     fem_smoother  (compacts unused verts, then n_iter FEM passes)
+    improve_low_quads  (local moves and re-cuts where a corner is still bad)
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
+from ._low_quads import improve_low_quads
 from .cleanup_boundary_quads import (
     FOLD_TOL,
     boundary_points,
@@ -461,6 +463,13 @@ def post_process_routine(
         if cleaned.n_elems >= mesh.n_elems:
             break
         mesh = smooth(improve(cleaned))
+
+    # Last, because the FEM solution would undo it. Without topology passes the
+    # elements stay, and without smoothing passes the vertices stay.
+    if n_smooth_iter > 0:
+        mesh = improve_low_quads(
+            mesh, recut=max_outer_iter > 0, protected_points=protected_points
+        )
 
     if repair:
         from .repair import repair_chilmesh
