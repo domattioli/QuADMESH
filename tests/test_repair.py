@@ -216,6 +216,21 @@ def test_quad_with_scrambled_vertices_gets_its_edges_back(element, order):
     assert _boundary_edges(conn) == _boundary_edges(rows)
 
 
+@pytest.mark.parametrize("copies", [1, 2, 3])
+@pytest.mark.parametrize("n,element", [(1, 0), (2, 0), (3, 4)])
+def test_crossing_quad_that_is_in_the_table_more_than_once(n, element, copies):
+    """The copy lay under the untangled quad and so blocked it. For a quad
+    without neighbors the first run only dropped the copy, and a second run was
+    needed for the rest."""
+    points, rows = grid(n)
+    crossed = [rows[element][k] for k in (0, 2, 1, 3)]
+    twins = [crossed[k:] + crossed[:k] for k in range(copies)]
+    broken = np.array(rows[:element] + rows[element + 1:] + twins)
+    conn, _ = repair_mesh(broken, _with_depth(points))
+    assert sorted(map(sorted, conn.tolist())) == sorted(map(sorted, rows))
+    assert not _categories(points, conn)
+
+
 @pytest.mark.parametrize("columns", ["quads", "abc", "abca", "abcc"])
 def test_fold_is_remeshed_inside_its_own_outline(columns):
     """An inner vertex jumped out of its star. A repair of the elements around

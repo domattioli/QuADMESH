@@ -28,6 +28,8 @@ gains no inverted element, no interior triangle and no concave quad. Every
 change is checked with ``quadmesh.validation`` against the elements around it
 and kept only if it leaves fewer violations and more of no category. A
 repaired mesh may therefore still hold defects; the validator reports them.
+Second copies of an element are dropped before all else. That can bring a
+hanging node to light that the copy hid from the validator.
 
 Verified on WNAT_Hagen (~49k elements): 0 interior tris,
 0 SELF_INTERSECTING_QUAD, 0 INTERIOR_OVERLAP, 0 EDGE_CROSSING after
@@ -488,10 +490,8 @@ def _dissolve_violation_clusters(
     SELF_INTERSECTING_QUAD, INTERIOR_OVERLAP or EDGE_CROSSING violations.
     Each cluster's exterior boundary ring is re-triangulated and merged back
     to quads. A cluster whose remesh would not be an improvement stays as it
-    is (see ``_remesh_cluster`` and ``_improves``). Exact duplicates of an element are dropped
-    first.
+    is (see ``_remesh_cluster`` and ``_improves``).
     """
-    conn = _drop_duplicate_elements(conn)
     clusters = _violation_clusters(conn, pts)
     if not clusters:
         return conn, pts
@@ -540,6 +540,8 @@ def repair_mesh(
     conn = conn.copy()
     pts = pts.copy()
     conn, pts = _snap_boundary_midpoints(conn, pts, mid_threshold=mid_threshold)
+    # First, because the twin of a crossing quad would lie under its new order.
+    conn = _drop_duplicate_elements(conn)
     conn, _ = _fix_bowties(conn, pts)
     conn, pts = _dissolve_violation_clusters(conn, pts)
     return conn, pts
