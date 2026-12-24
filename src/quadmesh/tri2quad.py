@@ -31,6 +31,7 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
+from ._walk_tris import close_interior_tris
 from .convexify import convexify_arrays, warn_remaining
 from .depth import carry_depth
 
@@ -550,6 +551,7 @@ def _point_insert_tri_pairs(
     quads: List[Tuple[int, int, int, int]],
     tris: np.ndarray,
     points: np.ndarray,
+    kept=None,
 ) -> Tuple[List[Tuple[int, int, int, int]], np.ndarray, np.ndarray]:
     """Clear lone residual tris by point insertion (thesis edge insertion).
 
@@ -567,6 +569,8 @@ def _point_insert_tri_pairs(
     (``_quad_ok``) and min quality >= 0.1; a tri with no domain-boundary edge
     is left as is. Iterates to a fixpoint.
 
+    ``kept``: triangles beside ``tris`` and ``quads`` that stay as they are.
+
     Returns ``(quads, remaining_tris, points)`` with new points appended to
     ``points``.
     """
@@ -582,6 +586,9 @@ def _point_insert_tri_pairs(
         )
         return qd if area2 > 0 else qd[::-1]
 
+    # Edges of the triangles that stay: an element is on their other side.
+    kept_edges = set() if kept is None else {
+        tuple(sorted((t[i - 1], t[i]))) for t in np.asarray(kept).tolist() for i in range(3)}
     changed = True
     while changed:
         changed = False
@@ -630,7 +637,8 @@ def _point_insert_tri_pairs(
                 bdy = []
                 for k in range(3):
                     a_, b_ = e[k], e[(k + 1) % 3]
-                    if len(edge2elem[tuple(sorted((a_, b_)))]) == 1:
+                    ab = tuple(sorted((a_, b_)))
+                    if len(edge2elem[ab]) == 1 and ab not in kept_edges:
                         bdy.append((a_, b_))
                 if not bdy:
                     continue
@@ -645,10 +653,14 @@ def _point_insert_tri_pairs(
                     bq, bsel = -1.0, None
                     for pxy in cands:
                         tmp = np.vstack([pts[:, :2], pxy.reshape(1, -1), mxy.reshape(1, -1)])
-                        qs = [ccw([hexa[0], hexa[1], hexa[2], pt], tmp),
-                              ccw([hexa[2], hexa[3], hexa[4], pt], tmp),
-                              ccw([hexa[4], hexa[5], hexa[0], pt], tmp)]
-                        if all(_quad_ok(tmp[qq]) for qq in qs):
+                        raw = [[hexa[0], hexa[1], hexa[2], pt],
+                               [hexa[2], hexa[3], hexa[4], pt],
+                               [hexa[4], hexa[5], hexa[0], pt]]
+                        qs = [ccw(qq, tmp) for qq in raw]
+                        # ``p`` outside a concave outline turns one quad over,
+                        # and it then overlaps the others.
+                        same_way = len({qq is rr for qq, rr in zip(qs, raw, strict=True)}) == 1
+                        if same_way and all(_quad_ok(tmp[qq]) for qq in qs):
                             mq = min(_quad_quality(tmp[qq]) for qq in qs)
                             if mq > bq:
                                 bq, bsel = mq, (pxy, [list(qq) for qq in qs])
@@ -1289,12 +1301,20 @@ def tri2quad_routine(
     if surviving_tris.size > 0 and quads:
         quads, surviving_tris = _edge_swap_tri_pairs(quads, surviving_tris, points)
 
+    # Interior triangles that the sweep could not close without folding an element
+    # (very uneven meshes): walk them to another triangle or to the boundary.
+    if surviving_tris.size > 0 and quads:
+        quads, surviving_tris, points = close_interior_tris(
+            quads, surviving_tris, points, kept=tris[sorted(refused_idx)] if refused_idx else None,
+            split_boundary=remove_boundary_tris and not refuse_boundary_merge)
+
     # Point insertion: clear remaining lone tris by pairing each with a neighbour
     # quad (pentagon) + an interior point -> 2 quads. Adds resolution, preserves
     # every original (incl. boundary) vertex. Makes the quadmesh+ path quad-pure.
     if point_insert and method == "layered" and surviving_tris.size > 0 and quads:
         quads, surviving_tris, points = _point_insert_tri_pairs(
-            quads, surviving_tris, points
+            quads, surviving_tris, points,
+            kept=tris[sorted(refused_idx)] if refused_idx else None,
         )
 
     # #98 option A: append refused boundary tris as padded triangles AFTER all

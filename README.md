@@ -77,7 +77,7 @@ pip install -e ".[plot]"            # plus matplotlib for quality plots
 python -m quadmesh.cli input.14 -o output.14
 ```
 
-Useful flags: `--polygon domain.poly` (domain boundary), `--no-post-process`, `--n-smooth-iter N`, `--preserve-boundary`. Run `python -m quadmesh.cli --help` for all of them. The MATLAB to Python function map is in [MAPPING.md](docs/MAPPING.md).
+Useful flags: `--polygon domain.poly` (domain boundary), `--no-post-process`, `--n-smooth-iter N`, `--no-preserve-boundary` (faster, but may delete boundary vertices, as MATLAB does). Run `python -m quadmesh.cli --help` for all of them. The MATLAB to Python function map is in [MAPPING.md](docs/MAPPING.md).
 
 [Back to top](#table-of-contents)
 
@@ -99,7 +99,7 @@ export VALENCE_TOKEN=<your token>; quadmesh --from-registry Block_O.14 -o out.14
 
 - Converts an existing, validated triangulation. It does not generate meshes from scratch.
 - Boundary-layer quads have the lowest quality, and some can be concave ([#90](https://github.com/domattioli/quadmesh/issues/90)).
-- The default post-process may drop boundary vertices; use `preserve_boundary=True` to keep them.
+- Every boundary vertex of the input is kept, so coast and islands do not change. This takes two to three times as long as `preserve_boundary=False` (command: `--no-preserve-boundary`), and about five times as long when the triangle size changes very fast. `False` may delete boundary vertices like the MATLAB code.
 
 [Back to top](#table-of-contents)
 

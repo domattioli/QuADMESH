@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from chilmesh import CHILmesh, examples
 
+from _validity import defects
 from quadmesh import _regular as reg
 from quadmesh import pipeline, tri2quad
 from quadmesh.cleanup_boundary_quads import LOW_QUALITY, boundary_points, corner_sines
@@ -60,6 +61,40 @@ def _outline(net):
         out.append(v)
         v = net.ahead[v]
     return out
+
+
+def test_smoothing_folds_no_quad():
+    """In a sharp bend the mean of the neighbours lies beyond the inner bank."""
+    r, th = np.meshgrid([1.0, 1.5, 2.0, 2.5], np.linspace(0, 1.7 * np.pi, 7), indexing="ij")
+    points = np.c_[(r * np.cos(th)).ravel(), (r * np.sin(th)).ravel()]
+    quads = [(k, k + 7, k + 8, k + 1) for j in range(3) for k in range(7 * j, 7 * j + 6)]
+    net = _net(quads, points, range(28))
+    net.relax(200)
+    assert defects(np.array(net.xy), np.array(quads)) == {}
+
+
+def test_pipeline_gives_no_overlap_where_many_edges_meet():
+    """Two rows of cells with up to 8 edges at one vertex. The smoothing in the pass
+    folded a quad here, and the pipeline returned quads that overlap."""
+    points = np.array([
+        (3.945, -0.098), (5.063, 0.071), (6.094, 0.044), (6.968, -0.025), (7.946, -0.033),
+        (9.042, -0.043), (9.961, 0.027), (10.934, 0.011), (12.06, -0.079), (12.92, 0.01),
+        (13.966, 0.072), (14.933, -0.061), (18.046, -0.09), (6.077, 1.038), (7.06, 1.097),
+        (7.933, 1.049), (8.902, 0.917), (10.038, 0.905), (11.097, 1.03), (12.011, 0.983),
+        (12.936, 1.086), (13.924, 1.03), (4.021, 2.066), (5.062, 1.915), (5.924, 1.944),
+        (7.023, 2.014), (8.098, 2.052), (9.083, 1.922), (10.015, 2.056), (11.04, 1.994),
+        (11.912, 2.093), (12.969, 2.007), (13.966, 1.994), (15.972, 2.004)])
+    tris = np.array([
+        (26, 28, 30), (17, 7, 18), (25, 24, 13), (25, 26, 22), (24, 25, 22), (26, 15, 16),
+        (25, 15, 26), (3, 2, 0), (5, 0, 8), (19, 7, 8), (7, 19, 18), (18, 19, 30), (32, 33, 30),
+        (23, 24, 22), (24, 23, 13), (27, 26, 16), (27, 28, 26), (17, 27, 16), (27, 17, 28),
+        (29, 18, 30), (28, 29, 30), (29, 17, 18), (17, 29, 28), (3, 14, 13), (14, 25, 13),
+        (14, 15, 25), (2, 1, 0), (6, 17, 16), (4, 14, 3), (14, 4, 15), (4, 3, 0), (5, 4, 0),
+        (15, 4, 16), (4, 5, 16), (31, 32, 30), (19, 31, 30), (31, 19, 20), (11, 9, 8),
+        (10, 9, 11), (9, 19, 8), (19, 9, 20), (21, 31, 20), (9, 21, 20), (21, 9, 10), (0, 12, 8)])
+    assert defects(points, tris) == {}
+    out = run_pipeline(CHILmesh(tris, np.c_[points, np.zeros(len(points))]))
+    assert defects(out.points, out.connectivity_list, (points, tris)) == {}
 
 
 def test_strip_between_two_middle_vertices_is_closed():
@@ -453,13 +488,90 @@ def test_result_has_layers_and_the_rest_of_a_mesh(name, layered):
     assert np.allclose(out.points[:, 2], 4 + 0.1 * out.points[:, 0], rtol=0, atol=1e-9)
 
 
-def test_mesh_with_triangle_or_touching_outlines_is_returned_as_it_is():
+def test_mesh_that_cannot_be_evened_out_is_returned_with_a_reason():
     square = np.array([(0, 0), (1, 0), (1, 1), (0, 1), (2, 1), (2, 2), (1, 2), (2, 0.5)], dtype=float)
     tris = CHILmesh(np.array([(0, 1, 2), (0, 2, 3)]), square[:4])
     mixed = CHILmesh(np.array([(0, 1, 2, 3), (1, 7, 2, 2)]), square, compute_layers=False, compute_adjacencies=True)
-    assert reg.even_out(mixed, tris) is mixed
-    touching = CHILmesh(np.array([(0, 1, 2, 3), (2, 4, 5, 6)]), square, compute_layers=False, compute_adjacencies=True)
-    assert reg.even_out(touching, tris) is touching
+    with pytest.warns(UserWarning, match="not evened out.* 1 triangle"):
+        assert reg.even_out(mixed, tris) is mixed
+    double = CHILmesh(np.array([(0, 1, 2, 3), (0, 1, 4, 2)]), square, compute_layers=False, compute_adjacencies=True)
+    with pytest.warns(UserWarning, match="not evened out.* overlap"):
+        assert reg.even_out(double, tris) is double
+
+
+# -- islands that touch each other or the coast ------------------------------------------
+
+def _cells_without(nx, ny, cells, halves=(), seed=3):
+    """Triangle mesh of a slightly uneven grid. ``cells`` are cut out, and of the cells in
+    ``halves`` the triangle below the diagonal from the lower left corner."""
+    rng = np.random.default_rng(seed)
+    points = np.array([(x, y, 2 + 0.1 * x) for y in range(ny + 1) for x in range(nx + 1)], dtype=float)
+    points[:, :2] += rng.uniform(-0.12, 0.12, (len(points), 2))
+    tris = []
+    for y in range(ny):
+        for x in range(nx):
+            a = y * (nx + 1) + x
+            b, c, d = a + 1, a + nx + 2, a + nx + 1
+            if (x, y) in halves:
+                tris.append((a, c, d))
+            elif (x, y) not in cells:
+                tris += [(a, b, c), (a, c, d)] if rng.random() < 0.5 else [(a, b, d), (b, c, d)]
+    used, tris = np.unique(tris, return_inverse=True)
+    return CHILmesh(tris.reshape(-1, 3), points[used])
+
+
+# Name: cells to cut out, half cells to cut out, vertices that the outline passes twice.
+TOUCHING = {
+    "two islands": ({(3, 3), (4, 4)}, (), 1),
+    "island and coast": ({(5, 0), (6, 1)}, (), 1),
+    "chain of islands": ({(2, 2), (3, 3), (4, 4), (5, 5)}, (), 3),
+    # The channel between y = 3 and y = 4 is one element wide.
+    "in a channel": ({(x, y) for x in range(3, 8) for y in (2, 4)}, {(5, 3)}, 1),
+    "at the end of a channel": ({(x, y) for x in range(3, 8) for y in (2, 4)} | {(8, 3)}, (), 2),
+}
+
+
+def _passed_twice(mesh):
+    """Places of the vertices that the outline passes more than once."""
+    ends = mesh.edge2vert(mesh.boundary_edges()).ravel()
+    vertex, times = np.unique(ends, return_counts=True)
+    return {tuple(p) for p in mesh.points[vertex[times > 2], :2].tolist()}
+
+
+@pytest.mark.parametrize("name", TOUCHING)
+def test_touching_islands_do_not_switch_the_pass_off(name, monkeypatch):
+    cells, halves, touches = TOUCHING[name]
+    mesh = _cells_without(11, 8, cells, halves)
+    before = _passed_twice(mesh)
+    assert len(before) == touches
+    out = run_pipeline(mesh, preserve_boundary=True)
+    assert defects(out.points[:, :2], out.connectivity_list) == {}
+    assert _passed_twice(out) == before  # still one vertex each
+    outline = {tuple(p) for p in boundary_points(mesh).tolist()}
+    assert outline <= {tuple(p) for p in out.points[:, :2].tolist()}
+    assert _area(out) == pytest.approx(_area(mesh), rel=1e-12)
+    depth = {tuple(p[:2]): p[2] for p in mesh.points.tolist()}
+    kept = [p for p in out.points.tolist() if tuple(p[:2]) in outline]
+    assert [p[2] for p in kept] == pytest.approx([depth[tuple(p[:2])] for p in kept])
+    # Without the pass:
+    monkeypatch.setattr(reg, "even_out", lambda quad, *a, **k: quad)
+    plain = run_pipeline(mesh, preserve_boundary=True)
+    assert _regular_share(out) > _regular_share(plain) + 0.05
+
+
+def _regular_share(mesh):
+    inner = np.setdiff1d(np.arange(mesh.n_verts), mesh.edge2vert(mesh.boundary_edges()))
+    return (np.bincount(mesh.connectivity_list.ravel(), minlength=mesh.n_verts)[inner] == 4).mean()
+
+
+def test_each_fan_at_a_touching_vertex_gets_its_own_copy():
+    # Three fans around vertex 0; the second one has two quads, which share the edge 0-6.
+    quads = np.array([(0, 1, 2, 3), (4, 6, 0, 5), (0, 6, 7, 8), (9, 10, 11, 0)])
+    split, copy_of = reg._split_fans(quads, [0], 12)
+    assert copy_of == [0, 0]
+    ids = [int(np.setdiff1d(row, range(1, 12))[0]) for row in split]
+    assert set(ids) == {0, 12, 13} and ids[1] == ids[2] and len({ids[0], ids[1], ids[3]}) == 3
+    assert np.array_equal(np.where(split >= 12, 0, split), quads)
 
 
 # -- normal path of the pipeline ------------------------------------------------------
@@ -511,9 +623,9 @@ def test_pipeline_gives_the_same_mesh_twice():
 
 
 @pytest.mark.parametrize("options", [
-    {}, {"preserve_boundary": True, "fan_valence4": True}, {"preserve_boundary": True, "refuse_boundary_merge": True},
-    {"preserve_boundary": True, "max_outer_iter": 0}, {"preserve_boundary": True, "do_post_process": False},
-], ids=["default", "fans", "triangles stay", "no topology passes", "sweep only"])
+    {"preserve_boundary": False}, {"fan_valence4": True}, {"refuse_boundary_merge": True},
+    {"max_outer_iter": 0}, {"do_post_process": False},
+], ids=["boundary may change", "fans", "triangles stay", "no topology passes", "sweep only"])
 def test_other_ways_do_not_use_the_pass(monkeypatch, options):
     def even_out(*args, **kwargs):
         raise AssertionError("called")

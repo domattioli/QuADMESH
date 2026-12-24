@@ -1,6 +1,6 @@
 """Score how regular a converted mesh is and how well it keeps the wanted edge size.
 
-    python scripts/score_mesh_regularity.py [MESH.14 ...] [--mode default|preserve|raw]
+    python scripts/score_mesh_regularity.py [MESH.14 ...] [--mode preserve|matlab|raw]
         [--json OUT.json]
     python scripts/score_mesh_regularity.py --compare BEFORE.json AFTER.json
 
@@ -169,7 +169,9 @@ def table(runs: list[tuple[str, dict]]) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("meshes", nargs="*", help="fort.14 files or names of bundled meshes")
-    ap.add_argument("--mode", choices=("default", "preserve", "raw"), default="default")
+    ap.add_argument("--mode", choices=("preserve", "matlab", "raw"), default="preserve",
+                    help="run_pipeline as it is (every boundary vertex kept), with "
+                         "preserve_boundary=False, or tri2quad alone")
     ap.add_argument("--json", help="write the scores to this file")
     ap.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="show two saved results")
     a = ap.parse_args(argv)

@@ -1816,7 +1816,7 @@ class SweepContext:
         bridges that pass the port guard (item 58), then the lowest valence
         cost, then MATLAB's switchVertID, then the best worst corner. With no
         candidate that inverts nothing the triangle stays, and
-        ``run_pipeline`` reports it (``InteriorTriangleError``)."""
+        ``close_interior_tris`` walks it out after the sweep."""
         st = self.insert_stats
         st["attempt"] = st.get("attempt", 0) + 1
         tri = self.tri_row(r)

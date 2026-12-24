@@ -32,9 +32,16 @@ class InteriorTriangleError(RuntimeError):
             f"{r}: {list(dict.fromkeys(int(v) for v in cl[r]))}" for r in self.rows[:5]
         )
         more = "" if len(self.rows) <= 5 else f" (+{len(self.rows) - 5} more)"
+        x, y = np.asarray(mesh.points)[cl[self.rows[0]], :2].mean(axis=0)
         super().__init__(
             f"QuADMESH+ output has {len(self.rows)} interior triangle(s) "
-            f"(no edge on the domain boundary); rows {shown}{more}"
+            f"(no edge on the domain boundary); rows {shown}{more}; the first is "
+            f"near x={x:.6g}, y={y:.6g}. Check the input there with "
+            "quadmesh.validation.validate_mesh_elements(mesh, "
+            "forbid_interior_triangles=False): triangles that overlap, are turned "
+            "over or have almost no area must be mended. If it is valid, let the "
+            "element size change more slowly there. Then convert again. The "
+            "output is in the attribute 'mesh' of this error"
         )
 
 
@@ -143,7 +150,7 @@ def run_pipeline(
     truss_smooth: bool = False,
     truss_fh=None,
     refuse_boundary_merge: bool = False,
-    preserve_boundary: bool = False,
+    preserve_boundary: bool = True,
     fan_valence4: bool = False,
 ) -> CHILmesh:
     """Full create_quad_domain → tri2quad → post_process sweep.
@@ -164,11 +171,17 @@ def run_pipeline(
         refuse_boundary_merge: pass-through to tri2quad_routine (#98 option A,
             default OFF). Emit 2-3-boundary-edge leftover tris as boundary
             triangles instead of degenerate quads.
-        preserve_boundary: If True, keep every boundary vertex of the input
-            mesh. Boundary-quad cleanup skips collapses and shifts that would
-            delete or move one, and the sweep is evened out first. That step makes
-            the run take about two to three times as long, and longer when it has
-            to be repeated because of poor quads. Default False (MATLAB-faithful).
+        preserve_boundary: Keep every boundary vertex of the input mesh, so that
+            coast and islands stay exactly as they are. With ``polygon`` the
+            outline of the selected part stays, its cut line included.
+            Boundary-quad cleanup skips collapses and shifts that would delete or
+            move such a vertex, and the sweep is evened out first. That step makes
+            the run take about two to three times as long, and about five times
+            when the triangle size changes very fast. It does not run with
+            ``fan_valence4``, ``refuse_boundary_merge``, ``max_outer_iter=0`` or
+            ``do_post_process=False``; the vertices stay in these cases too.
+            False works like MATLAB: faster, and the cleanup may delete
+            boundary vertices.
         fan_valence4: If True, close a leftover triangle on an interior ring
             edge with a valence-4 fan instead of a plain bisect (#133).
             Default False: output unchanged.
@@ -181,11 +194,11 @@ def run_pipeline(
             the domain boundary (``interior_triangle_rows``). Zero interior
             triangles is a hard rule of QuADMESH+; there is no opt-out.
     """
+    domain = create_quad_domain(mesh, polygon=polygon)
     protected = None
     if preserve_boundary:
-        from .cleanup_boundary_quads import boundary_points, vertices_at
-        protected = boundary_points(mesh)
-    domain = create_quad_domain(mesh, polygon=polygon)
+        from .cleanup_boundary_quads import boundary_points
+        protected = boundary_points(domain)
     # Every boundary vertex stays: even out the sweep before its bad quads are cut
     # again, because that would close each flat boundary quad with short edges.
     # ``even_out`` takes no triangles, and the fans of #133 would not survive it.
@@ -196,9 +209,6 @@ def run_pipeline(
         refuse_boundary_merge=refuse_boundary_merge,
         fan_valence4=fan_valence4, convex_quads=not even,
     )
-    if protected is not None and polygon is not None:
-        # The part inside the polygon has only some of the boundary vertices.
-        protected = protected[vertices_at(quad, protected)[1]]
 
     def finish(quad: CHILmesh) -> CHILmesh:
         return post_process_routine(

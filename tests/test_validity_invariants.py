@@ -48,16 +48,16 @@ EXACT = {
     "raw, no edge removal": Mode(lambda m: tri2quad(m, can_remove_edges=False)),
     "raw, refuse boundary merge": Mode(lambda m: tri2quad(m, refuse_boundary_merge=True)),
     "raw, valence-4 fan": Mode(lambda m: tri2quad(m, fan_valence4=True)),
-    "preserve boundary": Mode(lambda m: run_pipeline(m, preserve_boundary=True)),
-    "preserve boundary, fan": Mode(
-        lambda m: run_pipeline(m, preserve_boundary=True, fan_valence4=True)),
+    "pipeline": Mode(run_pipeline),
+    "pipeline, fan": Mode(lambda m: run_pipeline(m, fan_valence4=True)),
+    "pipeline, refuse boundary merge": Mode(lambda m: run_pipeline(m, refuse_boundary_merge=True)),
 }
-#: Default cleanup collapses flat boundary quads, so it may drop boundary
+#: With ``preserve_boundary=False`` the cleanup collapses flat boundary quads, so it may drop boundary
 #: vertices and, on a curved coast, shave the area between them.
 CLEANED = {
-    "pipeline": Mode(run_pipeline, "thinned", 0.10),
-    "pipeline, refuse boundary merge": Mode(
-        lambda m: run_pipeline(m, refuse_boundary_merge=True), "thinned", 0.10),
+    "cleaned": Mode(lambda m: run_pipeline(m, preserve_boundary=False), "thinned", 0.10),
+    "cleaned, refuse boundary merge": Mode(
+        lambda m: run_pipeline(m, preserve_boundary=False, refuse_boundary_merge=True), "thinned", 0.10),
 }
 #: Small coarse domains are mostly boundary; the area bound needs enough rows.
 MIN_ROWS_FOR_AREA = 100
@@ -188,32 +188,38 @@ def test_bundled_meshes_convert_to_valid_meshes(mesh, name):
     assert judge(bundled(mesh), (EXACT | CLEANED)[name]) == {}
 
 
-@pytest.mark.parametrize("name", ["raw", "preserve boundary"])
+@pytest.mark.parametrize("name", ["raw", "pipeline"])
 def test_block_o_converts_to_a_valid_mesh(name):
     assert judge(bundled("block_o"), EXACT[name]) == {}
 
 
-def _lower_left(points: np.ndarray) -> np.ndarray:
-    """Polygon around a bit more than the lower left quarter of the domain.
+def _lower_left(points: np.ndarray, share=0.5719) -> np.ndarray:
+    """Polygon around a bit more than the lower left quarter of the domain, or
+    around another share of its width and height.
 
     The odd fraction keeps its edges off every grid vertex: whether a vertex
     exactly on the polygon counts as inside is not specified.
     """
     lo, hi = points.min(0), points.max(0)
-    (x0, y0), (x1, y1) = lo - 1, lo + 0.5719 * (hi - lo)
+    (x0, y0), (x1, y1) = lo - 1, lo + np.multiply(share, hi - lo)
     return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
 
 
-def _selected(source: val.Mesh) -> val.Mesh:
+def _selected(source: val.Mesh, share=0.5719) -> val.Mesh:
     """The triangles with a vertex in the polygon, as ``polygon=`` documents."""
     points, tris = source
-    polygon = _lower_left(points)
+    polygon = _lower_left(points, share)
     inside = ((points > polygon.min(0)) & (points < polygon.max(0))).all(1)
     return points, tris[inside[tris].any(1)]
 
 
-def test_polygon_converts_exactly_the_selected_part():
-    mode = Mode(lambda m: run_pipeline(m, polygon=_lower_left(m.points[:, :2])), "thinned", 0.10)
+@pytest.mark.parametrize("keep", [False, True], ids=["cleaned", "kept"])
+def test_polygon_converts_exactly_the_selected_part(keep):
+    """With the outline kept that holds for the line where the polygon cuts the mesh too."""
+    def convert(mesh):
+        return run_pipeline(mesh, polygon=_lower_left(mesh.points[:, :2]), preserve_boundary=keep)
+
+    mode = Mode(convert) if keep else Mode(convert, "thinned", 0.10)
     found = {s: judge(synthetic(s), mode, _selected(synthetic(s)))
              for s in SEEDS if len(_selected(synthetic(s))[1]) >= MIN_ROWS_FOR_AREA // 2}
     assert len(found) >= 5
@@ -252,13 +258,13 @@ VARIANTS = {
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
-@pytest.mark.parametrize("name", ["raw", "preserve boundary", "pipeline"])
+@pytest.mark.parametrize("name", ["raw", "pipeline", "cleaned"])
 def test_output_stays_valid_when_the_input_is(variant, name):
     sources = {s: VARIANTS[variant](synthetic(s)) for s in (0, 1, 3, 4, 6, 8, 9, 11)}
     assert judge_all(sources, (EXACT | CLEANED)[name]) == {}
 
 
-@pytest.mark.parametrize("name", ["raw", "pipeline"])
+@pytest.mark.parametrize("name", ["raw", "pipeline", "cleaned"])
 def test_clockwise_triangles_give_the_same_mesh(name):
     """``CHILmesh`` turns clockwise input around; the sweep must not notice."""
     mode = (EXACT | CLEANED)[name]
@@ -267,6 +273,16 @@ def test_clockwise_triangles_give_the_same_mesh(name):
         out = mode.convert(as_chilmesh((points, tris[:, ::-1])))
         assert val.defects(out.points, out.connectivity_list, (points, tris),
                            boundary=mode.boundary, area_tol=1.0) == {}, seed
+
+
+@pytest.mark.parametrize("options", [{}, {"fan_valence4": True}, {"refuse_boundary_merge": True}],
+                         ids=["default", "fan", "refuse boundary merge"])
+def test_every_vertex_on_the_cut_line_stays(options):
+    """The cut line is boundary of the part but not of the whole mesh, so the
+    cleanup did not know its vertices and deleted one of them here."""
+    share = (0.4, 0.8)
+    mode = Mode(lambda m: run_pipeline(m, polygon=_lower_left(m.points[:, :2], share), **options))
+    assert judge(synthetic(0), mode, _selected(synthetic(0), share)) == {}
 
 
 # ── determinism ──────────────────────────────────────────────────────────────
@@ -280,9 +296,10 @@ def fingerprint() -> Dict[str, list]:
     for name, kw in DETERMINISTIC.items():
         for seed in (1, 4, 6):
             mesh = tri2quad(as_chilmesh(synthetic(seed)), **kw)
-            final = run_pipeline(as_chilmesh(synthetic(seed)), **kw)
+            kept, cleaned = (run_pipeline(as_chilmesh(synthetic(seed)), preserve_boundary=keep, **kw)
+                             for keep in (True, False))
             out[f"{name}/{seed}"] = [
-                np.asarray(a).tolist() for m in (mesh, final)
+                np.asarray(a).tolist() for m in (mesh, kept, cleaned)
                 for a in (m.connectivity_list, np.round(m.points, 12))]
     return out
 

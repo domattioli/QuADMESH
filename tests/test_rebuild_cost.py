@@ -302,8 +302,9 @@ def test_fan_rules_look_only_at_the_neighbours_of_a_pair(monkeypatch, n):
     assert len(calls) <= 12 * domain.n_elems
 
 
-def test_run_pipeline_returns_mesh_with_fresh_layers():
-    _assert_fresh_layers(run_pipeline(_tri_grid(12, 9, seed=3)))
+@pytest.mark.parametrize("keep", [False, True])
+def test_run_pipeline_returns_mesh_with_fresh_layers(keep):
+    _assert_fresh_layers(run_pipeline(_tri_grid(12, 9, seed=3), preserve_boundary=keep))
 
 
 @pytest.mark.parametrize("with_layers", [True, False])

@@ -41,3 +41,22 @@ def test_mesh_without_layers_keeps_no_interior_triangle(seed):
     out = tri2quad(mesh)
     assert interior_triangle_rows(out) == []
     assert out.signed_area().sum() == pytest.approx(mesh.signed_area().sum(), rel=1e-9)
+
+
+# The outline is concave at vertex 0, beside the triangle without a partner. The
+# point inserted for it lay outside, so two quads overlapped and an edge was used
+# twice in one direction. Registry meshes read without layers showed the same.
+CONCAVE = np.array([[0, 5, 3], [5, 6, 3], [4, 5, 0], [2, 4, 1], [4, 0, 1]])
+CONCAVE_XY = np.array([[4.2, 0.0], [6.5, 1.8], [0.6, 1.7], [4.7, -1.4],
+                       [2.6, 1.3], [2.2, -0.3], [0.9, -0.9]])
+
+
+@pytest.mark.parametrize("compute_layers", [True, False])
+@pytest.mark.parametrize("source", [(CONCAVE_XY, CONCAVE), val.random_mesh(251)], ids=["five", "random"])
+def test_no_quads_overlap_beside_a_concave_outline(source, compute_layers):
+    points, tris = source
+    assert val.defects(points, tris) == {}
+    mesh = CHILmesh(tris, np.c_[points, np.zeros(len(points))], compute_layers=compute_layers)
+    out = tri2quad(mesh)
+    assert val.defects(out.points, out.connectivity_list, source) == {}
+    assert np.abs(out.signed_area()).sum() == pytest.approx(mesh.signed_area().sum(), rel=1e-9)

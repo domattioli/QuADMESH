@@ -20,6 +20,8 @@ wanted size. The outline never changes, apart from the middle vertices.
 from __future__ import annotations
 
 import heapq
+import warnings
+from collections import Counter
 from functools import lru_cache
 from math import atan2, hypot, pi
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
@@ -76,10 +78,12 @@ class _Change(NamedTuple):
 class QuadNet:
     """Quads with the lists that local changes need."""
 
-    def __init__(self, quads, xy, size, keep, fixed=(), frozen=()) -> None:
+    def __init__(self, quads, xy, size, keep, fixed=(), frozen=(), one=None) -> None:
         """``keep``: vertices that no change may delete. ``fixed``: the same, and they
         stay in their place, like those of the outline do anyway. ``frozen``: numbers
-        of the quads that stay as they are."""
+        of the quads that stay as they are. ``one``: vertices that are the same vertex
+        of the mesh, as a map to one of them (see ``_split_fans``)."""
+        self.one: Dict[int, int] = one or {}
         self.xy: List[Place] = [tuple(p) for p in np.asarray(xy, float)[:, :2].tolist()]
         self.size: List[float] = np.asarray(size, float).tolist()
         self.rows: Dict[int, Row] = {}
@@ -189,10 +193,16 @@ class QuadNet:
         return v not in self.ahead and v not in self.fixed
 
     def relax(self, sweeps: int = 20) -> None:
-        """Move every inner vertex to the mean of its neighbours, ``sweeps`` times."""
+        """Move every inner vertex to the mean of its neighbours, ``sweeps`` times.
+        The vertices of a quad that this folds go back to their old places."""
         joined = [(v, self.around(v)) for v in sorted(self.at) if self.at[v] and self.moves(v)]
         self.price.clear()
+        old = {v: self.xy[v] for v, _ in joined}
         self._average(joined, self.xy, sweeps)
+        while back := {v for q in self.rows.values() if self._folded(q)
+                       for v in q if v in old and self.xy[v] != old[v]}:
+            for v in back:
+                self.xy[v] = old[v]
 
     @staticmethod
     def _average(joined, xy, sweeps: int) -> None:
@@ -259,10 +269,14 @@ class QuadNet:
             cost += t if u in rim and v in rim else 0.5 * t
         return cost
 
-    def _area(self, q: Row) -> float:
-        """Twice the area of a quad where it is now, below 0 when it is turned over."""
+    def _folded(self, q: Row) -> bool:
+        """Is the quad turned over, or do two of its sides cross? If not, one of its
+        diagonals cuts it into two triangles that both turn the right way."""
         (ax, ay), (bx, by), (cx, cy), (dx, dy) = (self.xy[v] for v in q)
-        return (cx - ax) * (dy - by) - (cy - ay) * (dx - bx)
+        abc = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        acd = (cx - ax) * (dy - ay) - (cy - ay) * (dx - ax)
+        abd = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax)
+        return max(min(abc, acd), min(abd, abc + acd - abd)) < -1e-12 * abs(abc + acd)
 
     def _price(self, r: int) -> float:
         cost = self.price.get(r)
@@ -279,9 +293,11 @@ class QuadNet:
     def attempt(self, dead: Iterable[int], rows: Iterable[Row], new=(), least: float = 1e-6,
                 hint: Optional[Dict[int, Place]] = None) -> Optional[_Change]:
         """The change that replaces the quads ``dead`` by ``rows``, or None when it
-        breaks the mesh or gains less than ``least``."""
+        breaks the mesh, folds a quad or gains less than ``least``."""
         dead, rows = tuple(sorted(dead)), tuple(rows)
         if not self.frozen.isdisjoint(dead):
+            return None
+        if self.one and any(len({self.one.get(v, v) for v in q}) < 4 for q in rows):
             return None
         ring: Dict[int, List[Row]] = {}  # quads around each touched vertex, after
         for q in rows:
@@ -354,13 +370,11 @@ class QuadNet:
             if gain < least:
                 break
         else:
-            folds = sum(self._area(q) < 0 for q in after)
-            change = _Change(gain, dead, rows, {v: xy[v] for v in old}, tuple(xy[n0:]))
+            if not any(map(self._folded, after)):
+                change = _Change(gain, dead, rows, {v: xy[v] for v in old}, tuple(xy[n0:]))
         for v, place in old.items():
             xy[v] = place
         del xy[n0:], size[n0:]
-        if change and folds and folds > sum(self._area(self.rows[r]) < 0 for r in before):
-            return None  # it would turn a quad over
         return change
 
     def apply(self, c: _Change) -> Set[int]:
@@ -810,6 +824,32 @@ def _wanted_size(domain: CHILmesh, at: np.ndarray) -> np.ndarray:
     return (weight * mean[near]).sum(axis=1) / weight.sum(axis=1)
 
 
+def _split_fans(quads: np.ndarray, vertices, n: int) -> Tuple[np.ndarray, List[int]]:
+    """Give each of ``vertices`` one copy per fan of quads around it.
+
+    Where two islands touch, or an island touches the coast, the outline passes one
+    vertex twice, and the quads around it are two fans that share no edge. ``QuadNet``
+    needs one fan at a vertex. Returns the quads with the copies, numbered from ``n``,
+    and the vertex that each copy stands for."""
+    quads = quads.copy()
+    copy_of: List[int] = []
+    for v in vertices:
+        rows, corners = np.nonzero(quads == v)
+        after = {int(quads[r, (k + 1) % 4]): (r, k) for r, k in zip(rows, corners, strict=True)}
+        before = {int(quads[r, k - 1]) for r, k in zip(rows, corners, strict=True)}
+        for w in [w for w in after if w not in before][1:]:
+            while w in after:
+                r, k = after[w]
+                w = int(quads[r, k - 1])
+                quads[r, k] = n + len(copy_of)
+            copy_of.append(v)
+    return quads, copy_of
+
+
+def _skipped(why: str) -> None:
+    warnings.warn(f"the sweep was not evened out, so the mesh is less regular: {why}", UserWarning, stacklevel=3)
+
+
 def even_out(mesh: CHILmesh, domain: CHILmesh, protected_points=None, leave=(), rounds: int = 2) -> CHILmesh:
     """``mesh`` with more regular vertices and fewer short edges.
 
@@ -824,12 +864,18 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, protected_points=None, leave=(), 
         rounds: How often the passes run.
 
     Returns:
-        A new mesh with the same outline, or ``mesh`` itself when it holds a
-        triangle or when two outlines touch at a vertex.
+        A new mesh with the same outline, or ``mesh`` itself when it holds a triangle
+        or quads that are folded or overlap.
+
+    Warns:
+        UserWarning: ``mesh`` is returned as it is; the message tells why.
     """
     quads = np.asarray(mesh.connectivity_list, dtype=int)
     points = np.asarray(mesh.points, dtype=float)
-    if not len(quads) or not quad_row_mask(quads).all():
+    if not len(quads):
+        return mesh
+    if not quad_row_mask(quads).all():
+        _skipped(f"it holds {int((~quad_row_mask(quads)).sum())} triangle(s)")
         return mesh
     quads = np.where(_clockwise(points[quads][:, :, :2])[:, None], quads[:, ::-1], quads)
     size = _wanted_size(domain, points[:, :2])
@@ -838,11 +884,21 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, protected_points=None, leave=(), 
     for place, radius in leave:
         frozen |= np.hypot(*(middle - place).T) < radius * size[quads].mean(axis=1)
     edges = {(a, b) for q in quads.tolist() for a, b in zip(q, q[1:] + q[:1], strict=True)}
-    rim = [a for a, b in edges if (b, a) not in edges]
-    if len(edges) != 4 * len(quads) or len(set(rim)) != len(rim):
+    if len(edges) != 4 * len(quads):
+        _skipped("some of its quads overlap")
         return mesh
-    net = QuadNet(quads, points, size, np.flatnonzero(vertices_at(mesh, domain.points)[0]).tolist(),
-                  np.flatnonzero(_protected_mask(mesh, protected_points)).tolist(), np.flatnonzero(frozen).tolist())
+    passed = Counter(a for a, b in edges if (b, a) not in edges)
+    twice = sorted(v for v, times in passed.items() if times > 1)
+    quads, copy_of = _split_fans(quads, twice, len(points))
+    home = np.array([*range(len(points)), *copy_of])
+    keep, fixed = vertices_at(mesh, domain.points)[0].copy(), _protected_mask(mesh, protected_points)
+    keep[twice] = True
+    net = QuadNet(quads, points[home], size[home], np.flatnonzero(keep[home]).tolist(),
+                  np.flatnonzero(fixed[home]).tolist(), np.flatnonzero(frozen).tolist(),
+                  dict(enumerate(copy_of, len(points))))
+    if any(map(net._folded, net.rows.values())):
+        _skipped("some of its quads are folded")
+        return mesh
     for _ in range(rounds):
         net.relax()
         _close_strips(net)
@@ -853,10 +909,11 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, protected_points=None, leave=(), 
     _open_flats(net)
     _local_steps(net)
     net.relax()
-    used = sorted(v for v, rs in net.at.items() if rs)
+    rows = [[int(home[v]) if v < len(home) else v for v in net.rows[r]] for r in sorted(net.rows)]
+    used = sorted({v for q in rows for v in q})
     row = {v: k for k, v in enumerate(used)}
     out = np.zeros((len(used), points.shape[1]))
     out[:, :2] = [net.xy[v] for v in used]
-    return CHILmesh(np.array([[row[v] for v in net.rows[r]] for r in sorted(net.rows)]), out,
+    return CHILmesh(np.array([[row[v] for v in q] for q in rows]), out,
                     grid_name=getattr(mesh, "grid_name", None), compute_layers=False,
                     compute_adjacencies=True)

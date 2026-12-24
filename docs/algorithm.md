@@ -101,8 +101,11 @@ After the loop, triangles that belong to no layer go to the global matcher `_mat
 |---|---|---|---|
 | Boundary-triangle removal | `_remove_boundary_tris` (`tri2quad.py:280`) | on (`remove_boundary_tris=True`) | prefers dropping a triangle over collapsing a boundary edge (`minimize_boundary_change=None` resolves to `True`) |
 | Edge swap of tri-quad-tri fans | `_edge_swap_tri_pairs` (`tri2quad.py:402`) | on | adds none |
+| Walk of interior triangles | `close_interior_tris` (`_walk_tris.py`) | on | adds one point on a boundary edge when the way ends there |
 | Point insertion | `_point_insert_tri_pairs` (`tri2quad.py:529`) | on (`point_insert=True`, `tri2quad.py:1003`) | adds one interior point per cleared triangle |
 | Refused boundary triangles | appended as triangles (`tri2quad.py:1124-1131`) | off (`refuse_boundary_merge=False`) | adds none |
+
+The walk acts only when the sweep left an interior triangle. In a very uneven mesh, with elements many times smaller than their neighbors, every vertex split and every insertion at a leftover triangle can fold an element, and the sweep then leaves it. The walk needs no vertex to move: a triangle beside a quad changes places with the half of that quad beyond a diagonal, so it goes from quad to quad until it meets another triangle, which makes a quad with it, or the boundary. It takes the way with the fewest and best quads. The quads on the way can get a flat or reflex corner, and the re-cut that follows mends them.
 
 Point insertion runs only on the `"layered"` path and only on triangles that are still unpaired (`tri2quad.py:1118`). Set `point_insert=False` to keep those triangles as boundary triangles. Set `can_remove_edges=False` to stop boundary-edge collapse during routing.
 
@@ -121,20 +124,22 @@ Point insertion runs only on the `"layered"` path and only on triangles that are
 | Boundary-layer index | the boundary layer is matched last, OE before IE; `removeTrianglesFun.m:12` tests `iLayer == 1` | layer 0 is the boundary layer for the matcher, leftover routing and `_layer_priority` | `tri2quad.py:668`, `:926`, `:949` | same |
 | Boundary-edge collapse in the boundary layer | `edgeRemoval` when `canRemoveEdges` is true | edge bisection, so that every original boundary vertex is kept | `_tri_removal.py:378-385` | differs |
 | Lone boundary triangles | add a boundary point (IE) or collapse an edge (OE) | interior point insertion, on by default | `tri2quad.py:529`, `:1118` | differs |
-| Boundary-quad cleanup (`cleanup_boundary_quads`) | collapses a quad whose boundary corner angle exceeds 134 degrees; may delete boundary vertices | same by default; `preserve_boundary=True` skips any collapse or shift that would delete or move an original boundary vertex, and evens out the sweep first (section 4.1) | `cleanup_boundary_quads.py` | same by default |
+| Boundary-quad cleanup (`cleanup_boundary_quads`) | collapses a quad whose boundary corner angle exceeds 134 degrees; may delete boundary vertices | `run_pipeline` skips any collapse or shift that would delete or move an original boundary vertex, and evens out the sweep first (section 4.1); same as MATLAB with `preserve_boundary=False` | `cleanup_boundary_quads.py` | differs by default |
 
-Post-processing can drop original boundary vertices by default. The boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes `run_pipeline` loses 4 (`Block_O`), 17 (`annulus_200pts`), 28 (`donut_domain`) and 0 (`structuredMesh1`). Set `preserve_boundary=True` (CLI: `--preserve-boundary`) to keep all of them; section 4.1 tells how.
+`run_pipeline` and the `quadmesh` command keep every original boundary vertex; section 4.1 tells how. With `polygon` the outline of the selected part stays, its cut line included. With `preserve_boundary=False` (command: `--no-preserve-boundary`) the boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes that loses 4 (`Block_O`), 17 (`annulus_200pts`), 28 (`donut_domain`) and 0 (`structuredMesh1`) of them. `post_process_routine` alone works like MATLAB unless it gets `preserve_boundary=True`.
 
 ### 4.1 With every boundary vertex kept, the sweep is evened out first
 
-The sweep closes a leftover triangle at the boundary with a new vertex at the middle of its boundary edge. By default the cleanup collapses many of the flat quads that this leaves. With `preserve_boundary=True` it cannot, and to cut each flat quad again adds small quads and irregular vertices (an inner vertex is regular with four quads). `run_pipeline(preserve_boundary=True)` therefore evens out the sweep before anything else (`_regular.py`, `even_out`). The pass has no counterpart in MATLAB or in the thesis. Its steps are:
+The sweep closes a leftover triangle at the boundary with a new vertex at the middle of its boundary edge. In MATLAB the cleanup collapses many of the flat quads that this leaves. With every boundary vertex kept it cannot, and to cut each flat quad again adds small quads and irregular vertices (an inner vertex is regular with four quads). `run_pipeline` therefore evens out the sweep before anything else (`_regular.py`, `even_out`). The pass has no counterpart in MATLAB or in the thesis. Its steps are:
 
 1. Close the strip of quads between two middle vertices like a zip. Both vertices and the strip go.
 2. Near each irregular vertex, take the best of these changes: cut a patch of two to four quads again, with at most one new vertex; close a quad across its diagonal; open two edges into a quad.
 3. Move a flat quad along the boundary to a place where step 2 can remove it.
 4. Give each flat boundary corner that still has one quad a second one, with new vertices behind the boundary.
 
-A change counts only when it lowers a cost: the valence of the vertices, the shape of the quads, and the length of the edges relative to the input edges there. No change deletes or moves a vertex of the input boundary, and none turns a quad over. If a place ends with a quad under scaled Jacobian 0.2 after post-processing, and the result without the pass has none there, the quads of the sweep stay at that place and the pass runs again for the rest. A sharp corner of the boundary (under 11.5 degrees) that one quad fills does not count, because it is as sharp in every quad mesh; the other corners of that quad do.
+Where two islands touch, or an island touches the coast, the outline passes one vertex twice. The pass gives each side its own copy of that vertex and joins the copies again at the end.
+
+A change counts only when it lowers a cost: the valence of the vertices, the shape of the quads, and the length of the edges relative to the input edges there. No change deletes or moves a vertex of the input boundary, and none folds a quad (turns it over or makes two of its sides cross). The smoothing between the changes puts the vertices of a quad that it would fold back to their old places. If a place ends with a quad under scaled Jacobian 0.2 after post-processing, and the result without the pass has none there, the quads of the sweep stay at that place and the pass runs again for the rest. A sharp corner of the boundary (under 11.5 degrees) that one quad fills does not count, because it is as sharp in every quad mesh; the other corners of that quad do.
 
 | Mesh | Quads per half input triangle | Regular inner vertices | Edges under half the input size |
 |---|---|---|---|
@@ -145,7 +150,7 @@ A change counts only when it lowers a cost: the valence of the vertices, the sha
 
 Each cell gives the value without and with the pass, from `scripts/score_mesh_regularity.py --mode preserve`. `donut_domain` and `annulus_200pts` stay above 1.25 quads per half triangle, and the annulus keeps many short edges. Both domains are only a few elements wide, so most quads touch the boundary: each kept boundary edge needs a quad of its own, and a flat corner without a partner can only be opened with extra vertices. In the annulus 9.7 % of the input edges are already that short.
 
-The pass does not run with `fan_valence4=True`, `refuse_boundary_merge=True`, `max_outer_iter=0` or `do_post_process=False`, nor in `post_process_routine` alone.
+The pass does not run with `preserve_boundary=False`, `fan_valence4=True`, `refuse_boundary_merge=True`, `max_outer_iter=0` or `do_post_process=False`, nor in `post_process_routine` alone. Apart from `preserve_boundary=False`, these options still keep every boundary vertex of the input.
 
 ## 5. Experimental fallback: layer-priority global matching
 

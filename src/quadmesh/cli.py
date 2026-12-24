@@ -125,10 +125,12 @@ def main(argv=None) -> int:
                         help="#98 option A: emit 2-3-boundary-edge leftover tris "
                              "as boundary triangles instead of degenerate quads "
                              "(mixed tri/quad output).")
-    parser.add_argument("--preserve-boundary", action="store_true",
-                        help="Keep every input boundary vertex: skip cleanup "
-                             "collapses and shifts that would delete or move one "
-                             "(default: MATLAB-faithful, may drop them).")
+    parser.add_argument("--preserve-boundary", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="Keep every boundary vertex of the input (default). "
+                             "--no-preserve-boundary works like MATLAB: at least "
+                             "twice as fast, but it may delete boundary "
+                             "vertices.")
     args = parser.parse_args(argv)
 
     if (args.input is None) == (args.from_registry is None):
