@@ -11,6 +11,8 @@ import numpy as np
 
 from chilmesh import CHILmesh
 
+from .cleanup_boundary_quads import boundary_points, points_on_boundary
+from .create_quad_domain import create_quad_domain
 from .pipeline import InteriorTriangleError, run_pipeline
 from .share_hint import maybe_log_share_hint
 from .quality_report import compute_quality_stats, format_quality_report
@@ -95,6 +97,17 @@ def _boundary_loss_warning(mesh: CHILmesh) -> str | None:
     )
 
 
+def _boundary_report(mesh: CHILmesh, out: CHILmesh, polygon, preserve: bool) -> str:
+    """One line: how many boundary vertices of the input the output lacks."""
+    before = boundary_points(create_quad_domain(mesh, polygon=polygon))
+    n = len(before)
+    lost = n - int(points_on_boundary(out, before).sum())
+    if not lost:
+        return f"boundary: all {n} vertices of the input are kept"
+    hint = "" if preserve else "; --preserve-boundary keeps them all"
+    return f"boundary: {lost} of the {n} vertices of the input are lost{hint}"
+
+
 def main(argv=None) -> int:
     """Entry point. Returns CLI exit code (0 on success)."""
     parser = argparse.ArgumentParser(
@@ -133,11 +146,11 @@ def main(argv=None) -> int:
                         help="Leave a leftover triangle with two or three boundary "
                              "edges as a triangle (mixed output).")
     parser.add_argument("--preserve-boundary", action=argparse.BooleanOptionalAction,
-                        default=True,
-                        help="Keep every boundary vertex of the input (default). "
-                             "--no-preserve-boundary works like MATLAB: about "
-                             "twice as fast or more, but it may delete boundary "
-                             "vertices.")
+                        default=False,
+                        help="Keep every boundary vertex of the input, so that the "
+                             "coast does not change. This takes about two to five "
+                             "times as long. The default works like MATLAB and may "
+                             "delete boundary vertices; the command prints how many.")
     args = parser.parse_args(argv)
 
     if (args.input is None) == (args.from_registry is None):
@@ -209,6 +222,7 @@ def main(argv=None) -> int:
 
     stats = compute_quality_stats(out)
     print(f"output: {out.n_elems} elems, {out.n_verts} verts")
+    print(_boundary_report(mesh, out, polygon, args.preserve_boundary))
     print(format_quality_report(stats))
     try:
         _write_output(out, args.output)

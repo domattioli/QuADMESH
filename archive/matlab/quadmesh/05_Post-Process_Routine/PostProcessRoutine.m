@@ -64,6 +64,7 @@ while quadsStillBeingRemoved(1)
 end
 
 %% 5) Smooth Mesh.
+% FEMSmooth.m is no longer in this archive: see ../11_FEM_Smoothing/README.md.
 try
     CM	= FEMSmooth(CM);toc
     if plotProgress

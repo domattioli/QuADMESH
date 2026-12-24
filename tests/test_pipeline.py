@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from chilmesh import CHILmesh
 
 from quadmesh import tri2quad
 from quadmesh.doublet_collapse import doublet_collapse
@@ -59,3 +60,27 @@ def test_run_pipeline_skip_post_process(test_case_1):
         do_post_process=False,
     )
     assert out.n_elems == raw.n_elems
+
+
+def test_quads_that_stay_flat_are_counted_in_a_warning():
+    """Points that crowd into one corner: some quads have no strictly convex cut."""
+    import warnings
+
+    from scipy.spatial import Delaunay
+
+    from quadmesh.convexify import nonconvex_rows
+
+    g, e = np.random.default_rng(1), np.linspace(0, 1, 8) ** 8
+    ring = np.r_[np.c_[e, 0 * e], np.c_[0 * e, e], np.c_[e, 0 * e + 1], np.c_[0 * e + 1, e]]
+    p = np.unique(np.r_[ring, g.random((30, 2)) ** 8], axis=0)
+    t = Delaunay(p).simplices
+    a, b = p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]
+    t = t[a[:, 0] * b[:, 1] > a[:, 1] * b[:, 0]]
+    used = np.unique(t)
+    mesh = CHILmesh(np.searchsorted(used, t), np.c_[p[used], np.zeros(len(used))])
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        out = run_pipeline(mesh)
+    flat = len(nonconvex_rows(out.connectivity_list, out.points))
+    (text,) = [str(w.message) for w in seen if "of the output" in str(w.message)]
+    assert flat > 0 and text.startswith(f"{flat} quad(s) of the output")
