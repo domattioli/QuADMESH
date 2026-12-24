@@ -9,8 +9,8 @@ That can fold a neighbour (#144). This port differs in three ways:
     1. The joined vertex goes where the worst corner of its elements is best
        (``_place``), not always to the place of a.
     2. A merge is skipped when an element of the patch would still not be
-       strictly convex, or would be worse than both ``MIN_QUALITY`` and the
-       worst element that the patch had before.
+       strictly convex, or would be worse than both the worst element that the
+       patch had before and the ``quality_floor`` of the mesh.
     3. Merges that share an element compete, and the best result wins. A
        skipped merge blocks nothing.
 
@@ -29,12 +29,10 @@ import numpy as np
 from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
+from .cleanup_boundary_quads import quality_floor
 from .doublet_collapse import fuse_doublet
 from .remove_unused import remove_unused_vertices
 
-# Worst corner sine (scaled Jacobian) that a merge may always produce. Below it
-# a merge must at least not make the patch worse.
-MIN_QUALITY = 0.2
 _CONVEX_TOL = 1e-9
 _SEARCH_STEPS = 16
 _TURNS = np.arange(8) * np.pi / 4
@@ -149,7 +147,8 @@ def _place(points: np.ndarray, rows: list[list[int]], a: int, c: int) -> tuple[f
 
 
 def _plan(
-    mesh: CHILmesh, boundary: set[int], elem: int, corners, neighbours: list[int]
+    mesh: CHILmesh, boundary: set[int], elem: int, corners, neighbours: list[int],
+    floor: float,
 ) -> Optional[_Merge]:
     """The merge of one diamond, or None when the guard refuses it."""
     a, _b, c, _d = corners
@@ -159,7 +158,7 @@ def _plan(
     patch = mesh.connectivity_list[[elem] + neighbours]
     before = float(_worst_corner(mesh.points, patch, a, mesh.points[[a], :2])[0])
     quality, point = _place(mesh.points, rows, a, c)
-    if quality <= _CONVEX_TOL or quality < min(MIN_QUALITY, before):
+    if quality <= _CONVEX_TOL or quality < min(floor, before):
         return None
     return _Merge(quality, elem, a, point, neighbours, rows)
 
@@ -181,7 +180,8 @@ def quad_vertex_merge(mesh: CHILmesh, compute_layers: bool = True) -> CHILmesh:
         return mesh
 
     boundary = set(int(v) for v in mesh.boundary_node_indices())
-    plans = [_plan(mesh, boundary, *diamond) for diamond in _diamonds(mesh, boundary)]
+    floor = quality_floor(mesh.points, mesh.connectivity_list)
+    plans = [_plan(mesh, boundary, *diamond, floor) for diamond in _diamonds(mesh, boundary)]
     # Rounded, so that float noise does not decide between equal merges.
     plans = sorted(
         (p for p in plans if p is not None), key=lambda p: (-round(p.quality, 9), p.elem)

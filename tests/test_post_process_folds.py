@@ -16,6 +16,7 @@ from chilmesh import CHILmesh
 from scipy.spatial import Delaunay
 
 from quadmesh import run_pipeline, tri2quad
+from quadmesh._low_quads import improve_low_quads, lift_worst_corners
 from quadmesh.cleanup_boundary_quads import cleanup_boundary_quads
 from quadmesh.post_process import fem_smoother, post_process_routine, truss_smoother
 
@@ -296,26 +297,102 @@ def test_failed_pass_is_reported():
 # -- whole routine --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("options", [
+OPTIONS = [
     {},
     {"preserve_boundary": True},
     {"can_remove_edges": False},
     {"truss_smooth": True},
-], ids=lambda o: next(iter(o), "default"))
-@pytest.mark.parametrize("make", [lambda: _square(0), lambda: _annulus(1)], ids=["square", "ring"])
-def test_routine_is_never_worse_and_leaves_its_input_alone(make, options):
+    {"n_smooth_iter": 0},
+    {"max_outer_iter": 0},
+    {"max_outer_iter": 1, "max_inner_iter": 1},
+]
+
+
+@pytest.mark.parametrize("options", OPTIONS, ids=lambda o: next(iter(o), "default"))
+@pytest.mark.parametrize("raw_options", [
+    {}, {"convex_quads": False}, {"refuse_boundary_merge": True},
+], ids=["convex", "old-raw", "mixed"])
+@pytest.mark.parametrize("make", [
+    lambda: _square(0), lambda: _square(4, n=13), lambda: _annulus(0), lambda: _annulus(4),
+], ids=["square", "fine-square", "ring", "ring-2"])
+def test_routine_is_never_worse_and_leaves_its_input_alone(make, raw_options, options):
+    """Never more elements that are not convex and never a lower worst corner,
+    whatever the options and whatever ``tri2quad`` returned."""
     source = make()
-    raw = tri2quad(source)
+    raw = tri2quad(source, **raw_options)
     points, rows = raw.points.copy(), raw.connectivity_list.copy()
     out = post_process_routine(raw, **options)
     assert np.array_equal(raw.points, points) and np.array_equal(raw.connectivity_list, rows)
     assert _n_not_convex(out) <= _n_not_convex(raw)
-    assert _worst_sines(out).min() >= min(0.0, _worst_sines(raw).min()) - FLAT
+    assert _worst_sines(out).min() >= _worst_sines(raw).min() - FLAT
     _assert_conforming(out)
     if options.get("preserve_boundary") or options.get("can_remove_edges") is False:
         for xy in source.points[np.unique(_outline(source)), :2]:
             assert _has_point(out, xy)
         assert _area(out) == pytest.approx(_area(source), rel=1e-9)
+
+
+@pytest.mark.parametrize("options", [{}, {"preserve_boundary": True}], ids=["default", "preserve"])
+@pytest.mark.parametrize("make", [
+    lambda: _bundled("annulus_200pts.fort.14"), lambda: _bundled("donut_domain.fort.14"),
+    lambda: _bundled("structuredMesh1.14"), lambda: _square(4, n=17), lambda: _annulus(4),
+], ids=["annulus", "donut", "structured", "square", "ring"])
+def test_pipeline_leaves_no_poor_quad(make, options):
+    """The FEM pass pulled the vertices of a convex re-cut off their place: 14
+    quads of the annulus had a scaled Jacobian under 0.2 (23 with every boundary
+    vertex kept)."""
+    source = make()
+    out = run_pipeline(source, **options)
+    assert _worst_sines(out).min() >= 0.2
+    _assert_conforming(out)
+    if options:
+        for xy in source.points[np.unique(_outline(source)), :2]:
+            assert _has_point(out, xy)
+
+
+def _wide_corner() -> CHILmesh:
+    """Three quads; the outline turns by 5 degrees at vertex 1, which only the
+    first quad uses. Its corner there is 175 degrees wherever vertex 3 goes."""
+    dip = np.tan(np.radians(2.5))
+    pts = np.array([[-1, 0], [0, -dip], [1, 0], [0, 1], [2, 2], [0, 3], [-2, 2]], float)
+    return CHILmesh(np.array([[0, 1, 2, 3], [2, 4, 5, 3], [3, 5, 6, 0]]), pts)
+
+
+def test_wide_outline_corner_gets_a_second_quad():
+    """No move can better a corner whose two edges lie on the boundary. The patch
+    is cut again, and every boundary vertex stays."""
+    mesh = _wide_corner()
+    assert _worst_sines(mesh).min() == pytest.approx(np.sin(np.radians(175)), abs=1e-9)
+    assert _worst_sines(improve_low_quads(mesh, recut=False)).min() < 0.1
+    out = improve_low_quads(mesh)
+    assert _worst_sines(out).min() >= 0.2
+    _assert_conforming(out, _area(mesh))
+    for v in (0, 1, 2, 4, 5, 6):
+        assert _has_point(out, mesh.points[v, :2])
+
+
+def test_lift_moves_free_vertices_only_and_only_upwards():
+    mesh = tri2quad(_annulus(4))
+    fixed = np.zeros(mesh.n_verts, dtype=bool)
+    fixed[np.unique(_outline(mesh))] = True
+    free = np.flatnonzero(~fixed)
+    fixed[free[::3]] = True
+    before = mesh.points.copy()
+    xy = lift_worst_corners(mesh.connectivity_list, mesh.points[:, :2], fixed)
+    lifted = CHILmesh(mesh.connectivity_list.copy(), xy)
+    assert np.array_equal(mesh.points, before)
+    assert np.array_equal(xy[fixed], before[fixed, :2])
+    assert _worst_sines(lifted).min() > _worst_sines(mesh).min() + 0.05
+    again = lift_worst_corners(mesh.connectivity_list, mesh.points[:, :2], fixed)
+    assert np.array_equal(xy, again), "result is not repeatable"
+
+
+def test_lift_leaves_good_vertices_alone():
+    mesh = _bend()
+    assert _worst_sines(mesh).min() >= 0.4
+    xy = lift_worst_corners(mesh.connectivity_list, mesh.points[:, :2],
+                            np.zeros(mesh.n_verts, dtype=bool))
+    assert np.array_equal(xy, mesh.points[:, :2])
 
 
 @pytest.mark.parametrize("options", [
