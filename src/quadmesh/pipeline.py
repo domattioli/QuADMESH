@@ -66,6 +66,12 @@ def interior_triangle_rows(mesh: CHILmesh) -> list:
     ]
 
 
+def _n_low(mesh: CHILmesh) -> int:
+    """Number of elements with a corner sine under ``LOW_QUALITY``."""
+    from .cleanup_boundary_quads import LOW_QUALITY, corner_sines
+    return int((corner_sines(mesh.points, mesh.connectivity_list).min(axis=1) < LOW_QUALITY).sum())
+
+
 def run_pipeline(
     mesh: CHILmesh,
     polygon: Optional[np.ndarray] = None,
@@ -119,16 +125,20 @@ def run_pipeline(
         from .cleanup_boundary_quads import boundary_points, vertices_at
         protected = boundary_points(mesh)
     domain = create_quad_domain(mesh, polygon=polygon)
+    # Every boundary vertex stays: even out the sweep before its bad quads are cut
+    # again, because that would close each flat boundary quad with short edges.
+    even = preserve_boundary and do_post_process and max_outer_iter > 0 and not fan_valence4
     quad = tri2quad_routine(
         domain, can_remove_edges=can_remove_edges, parent=mesh, method=method,
         refuse_boundary_merge=refuse_boundary_merge,
-        fan_valence4=fan_valence4,
+        fan_valence4=fan_valence4, convex_quads=not even,
     )
     if protected is not None and polygon is not None:
         # The part inside the polygon has only some of the boundary vertices.
         protected = protected[vertices_at(quad, protected)[1]]
-    if do_post_process:
-        quad = post_process_routine(
+
+    def finish(quad: CHILmesh) -> CHILmesh:
+        return post_process_routine(
             quad,
             can_remove_edges=can_remove_edges,
             n_smooth_iter=n_smooth_iter,
@@ -139,6 +149,17 @@ def run_pipeline(
             preserve_boundary=preserve_boundary,
             protected_points=protected,
         )
+
+    if even:
+        from ._regular import even_out
+        from .convexify import convexify_quads
+        out = finish(convexify_quads(even_out(quad, domain)))
+        if _n_low(out):
+            other = finish(convexify_quads(quad))
+            out = other if _n_low(other) < _n_low(out) else out
+        quad = out
+    elif do_post_process:
+        quad = finish(quad)
     quad = carry_depth(mesh, quad)
     bad = interior_triangle_rows(quad)
     if bad:

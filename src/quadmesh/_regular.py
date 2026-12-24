@@ -25,6 +25,10 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import numpy as np
 
+from chilmesh import CHILmesh
+
+from ._rows import quad_row_mask
+from .cleanup_boundary_quads import vertices_at
 from .convexify import _splits, _stars
 
 # Longest strip that is tried, in quads, and how many strips per start vertex.
@@ -134,35 +138,6 @@ class QuadNet:
                     sx += p[0]
                     sy += p[1]
                 xy[v] = (sx / len(nb), sy / len(nb))
-
-    def copy(self) -> "QuadNet":
-        new = object.__new__(QuadNet)
-        new.__dict__.update(self.__dict__)
-        new.xy, new.size, new.undo, new.failed = list(self.xy), list(self.size), [], set(self.failed)
-        for name in ("rows", "left", "ahead", "behind", "ideal"):
-            setattr(new, name, dict(getattr(self, name)))
-        new.at = {v: set(rs) for v, rs in self.at.items()}
-        return new
-
-    def split_flat(self, v: int) -> Set[int]:
-        """Give the flat vertex ``v`` of a single quad a second one: cut the quad
-        from ``v`` to the opposite corner and put a vertex at the middle of both
-        outline edges at ``v``, so that both halves are quads."""
-        (r,) = self.at[v]
-        q = self.rows[r]
-        k = q.index(v)
-        a, b, c = q[k - 1], q[(k + 1) % 4], q[(k + 2) % 4]
-        self._drop(r)
-        m = len(self.xy)
-        for i, (x, y) in enumerate(((a, v), (v, b))):
-            self.xy.append((0.5 * (self.xy[x][0] + self.xy[y][0]), 0.5 * (self.xy[x][1] + self.xy[y][1])))
-            self.size.append(0.5 * (self.size[x] + self.size[y]))
-            self.ideal[m + i] = 2
-            self.ahead[x], self.ahead[m + i] = m + i, y
-            self.behind[y], self.behind[m + i] = m + i, x
-        self._add((a, m, v, c))
-        self._add((v, m + 1, b, c))
-        return {a, b, c, v, m, m + 1}
 
     # -- cost ------------------------------------------------------------------
 
@@ -655,49 +630,60 @@ def _walks(net: QuadNet) -> int:
     return n
 
 
-def _pair_flats(net: QuadNet) -> Tuple[QuadNet, int]:
-    """Take flat quads at the outline away in pairs.
+def _wanted_size(domain: CHILmesh, at: np.ndarray) -> np.ndarray:
+    """Edge length that the triangles of ``domain`` have at the points ``at``: mean
+    over the three nearest vertices, weighted by one over the distance, of the mean
+    length of the edges at the vertex."""
+    from scipy.spatial import cKDTree
 
-    ``split_flat`` turns each one into two quads at a middle vertex, and strips
-    between these are closed. What is left of a pair is joined again. Returns the
-    old net when that does not gain."""
-    new = net.copy()
-    flats = [v for v in sorted(net.ahead) if v in net.keep and len(net.at[v]) == 1 < net.ideal[v]]
-    for v in flats:
-        new.split_flat(v)
-    n = _close_strips(new)
-    for v in flats:
-        m1, m2 = new.behind[v], new.ahead[v]
-        if m1 in new.keep or m2 in new.keep or len(new.at[m1]) != 1 or len(new.at[m2]) != 1:
-            continue
-        (r,), (s,) = new.at[m1], new.at[m2]
-        if len(new.at[v]) == 2 and {r, s} == new.at[v]:
-            a, b = new.behind[m1], new.ahead[m2]
-            q = new.rows[r]
-            c = q[(q.index(v) + 1) % 4]
-            change = new.attempt((r, s), [(a, v, b, c)], (), -1e9)
-            if change is not None:
-                new.apply(change)
-                n -= 1
-    new.relax()
-    return (new, n) if new.cost() < net.cost() - 1e-6 else (net, 0)
+    xy = np.asarray(domain.points, dtype=float)[:, :2]
+    rows = np.asarray(domain.connectivity_list, dtype=int)
+    ends = np.vstack([np.c_[rows[:, k], np.roll(rows, -1, axis=1)[:, k]] for k in range(rows.shape[1])])
+    ends = np.unique(np.sort(ends[ends[:, 0] != ends[:, 1]], axis=1), axis=0)
+    length = np.linalg.norm(xy[ends[:, 0]] - xy[ends[:, 1]], axis=1)
+    used, degree = np.unique(ends, return_counts=True)
+    mean = np.bincount(ends.ravel(), np.repeat(length, 2), len(xy))[used] / degree
+    k = min(3, len(used))
+    distance, near = cKDTree(xy[used]).query(at, k=k)
+    distance, near = distance.reshape(-1, k), near.reshape(-1, k)
+    weight = 1.0 / np.maximum(distance, 1e-9 * mean.min())
+    return (weight * mean[near]).sum(axis=1) / weight.sum(axis=1)
 
 
-def even_out(quads, points, size, keep, rounds: int = 2):
-    """The net after all passes."""
-    net = QuadNet(quads, points, size, keep)
-    done = []
+def even_out(mesh: CHILmesh, domain: CHILmesh, rounds: int = 2) -> CHILmesh:
+    """``mesh`` with more regular vertices and fewer short edges.
+
+    Args:
+        mesh: Result of ``tri2quad`` for ``domain``. It is not changed.
+        domain: The triangles it was made from. Their vertices on the outline keep
+            their exact place, and their edges give the wanted size.
+        rounds: How often the passes run.
+
+    Returns:
+        A new mesh with the same outline, or ``mesh`` itself when it holds a
+        triangle or when two outlines touch at a vertex.
+    """
+    quads = np.asarray(mesh.connectivity_list, dtype=int)
+    points = np.asarray(mesh.points, dtype=float)
+    if not len(quads) or not quad_row_mask(quads).all():
+        return mesh
+    given, _ = vertices_at(mesh, domain.points)
+    net = QuadNet(quads, points, _wanted_size(domain, points[:, :2]), np.flatnonzero(given))
+    if len(net.left) != 4 * len(quads) or len(net.behind) != len(net.ahead) or (
+            sum((b, a) not in net.left for a, b in net.left) != len(net.ahead)):
+        return mesh
+    net.keep &= set(net.ahead)
     for _ in range(rounds):
         net.relax()
-        done.append(round(net.cost(), 1))
-        done.append(_close_strips(net))
+        _close_strips(net)
         net.relax()
-        done.append(_local_steps(net))
-        net.relax()
-        net, n = _pair_flats(net)
-        done.append(("flats", n, round(net.cost(), 1)))
-        done.append(_local_steps(net))
-        done.append(_walks(net))
+        _local_steps(net)
+        _walks(net)
     net.relax()
-    done.append(round(net.cost(), 1))
-    return net, done
+    used = sorted(v for v, rs in net.at.items() if rs)
+    row = {v: k for k, v in enumerate(used)}
+    out = np.zeros((len(used), points.shape[1]))
+    out[:, :2] = [net.xy[v] for v in used]
+    return CHILmesh(np.array([[row[v] for v in net.rows[r]] for r in sorted(net.rows)]), out,
+                    grid_name=getattr(mesh, "grid_name", None), compute_layers=False,
+                    compute_adjacencies=True)
