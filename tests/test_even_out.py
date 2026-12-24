@@ -326,6 +326,8 @@ def test_quad_that_fills_a_sharp_corner_is_not_poor():
     # The same corner, but the quad is flat or folds back at the third vertex.
     assert _worst_and_poor(_separate(((0, 0), (10, 0), (10, 0.5), (10, 1)))) == (True, 1, 1)
     assert _worst_and_poor(_separate(((0, 0), (10, 0), (9, 0.5), (10, 1)))) == (True, 1, 1)
+    # The sharp corner is free, a second poor corner of the same quad (177 degrees) is not.
+    assert _worst_and_poor(_separate(((0, 0), (10, 0), (10.03, 0.5), (10, 1)))) == (True, 1, 0)
     # No sharp corner, but one of 175 degrees: another quad mesh can have a better one.
     assert _worst_and_poor(_separate(((0, 0), (1, -0.05), (2, 0), (1, 1)))) == (True, 1, 0)
 
@@ -383,15 +385,14 @@ def _with_sharp_corners(sides, hole=False):
     return CHILmesh(np.array(rows), np.c_[np.array(points, float), np.zeros(len(points))])
 
 
-# ``runs``: with an odd number of triangles the sweep inserts a vertex on the outline. Beside
-# a sharp corner that gives a second poor quad, also in the result without the pass. One
-# more run finds that out.
+# ``runs``: a second poor corner beside the sharp one, also in the result without the pass,
+# takes one more run to find that out.
 @pytest.mark.parametrize("sides, hole, runs", [
     (["top"], False, 1),
     (["right"], False, 2),
     (["right", "left", "top"], False, 2),
-    ([], True, 1),
-    (["left", "top"], True, 1),
+    ([], True, 2),
+    (["left", "top"], True, 2),
 ])
 def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs):
     """A corner of 8 degrees leaves a low quad in every result. The pass stays on in
@@ -410,6 +411,19 @@ def test_sharp_corners_do_not_switch_the_pass_off(monkeypatch, sides, hole, runs
     assert s["quads"] < 0.8 * p["quads"]
     assert s["val4 %"] > p["val4 %"] + 10
     assert s["short %"] < 0.5 * p["short %"]
+
+
+def test_sharp_corner_hides_no_second_poor_corner():
+    """2 by 2 squares and a triangle of 6 degrees. The quad in that corner got a second
+    corner of 177 degrees, which counted as part of the sharp one."""
+    points = np.array([(0, 0), (1, 0), (2, 0), (0, 1), (1.157, 1.206), (2, 1), (0, 2), (1, 2),
+                       (2, 2), (-9.541, 1.5)])
+    rows = np.array([(0, 1, 3), (1, 4, 3), (4, 1, 2), (5, 4, 2), (6, 3, 4), (7, 6, 4),
+                     (4, 5, 8), (4, 8, 7), (6, 9, 3)])
+    out = run_pipeline(CHILmesh(rows, np.c_[points, np.zeros(10)]), preserve_boundary=True)
+    sines = np.sort(corner_sines(out.points, out.connectivity_list), axis=None)
+    assert sines[0] == pytest.approx(np.sin(2 * np.arctan(0.5 / 9.541)), abs=1e-3)
+    assert sines[1] > LOW_QUALITY
 
 
 # -- what the result carries -------------------------------------------------------------

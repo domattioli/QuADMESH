@@ -70,8 +70,8 @@ def _poor_quads(mesh: CHILmesh) -> Tuple[np.ndarray, int]:
     """Middles of the quads with a corner sine under ``LOW_QUALITY``, and how many quads
     are not strictly convex.
 
-    A strictly convex quad that fills a sharp corner of the outline does not count: the
-    corner is as sharp in every quad mesh."""
+    A sharp corner of the outline that one strictly convex quad fills does not count: it
+    is as sharp in every quad mesh. The other corners of that quad do count."""
     from .cleanup_boundary_quads import LOW_QUALITY, corner_sines
     from .convexify import FLAT_SINE
     conn, xy = mesh.connectivity_list, mesh.points[:, :2]
@@ -81,7 +81,7 @@ def _poor_quads(mesh: CHILmesh) -> Tuple[np.ndarray, int]:
     sines = corner_sines(xy, conn)
     sharp = alone & (sines < LOW_QUALITY) & ((ahead * behind).sum(axis=2) > 0)
     flat = sines.min(axis=1) <= FLAT_SINE
-    poor = flat | ((sines.min(axis=1) < LOW_QUALITY) & ~sharp.any(axis=1))
+    poor = flat | (np.where(sharp, 1.0, sines).min(axis=1) < LOW_QUALITY)
     return corner[poor].mean(axis=1), int(flat.sum())
 
 
