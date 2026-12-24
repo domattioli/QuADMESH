@@ -203,17 +203,20 @@ def offline_fixtures():
     return out
 
 
+DEFAULT_FIXTURES = [
+    "tests/fixtures/meshes/Test_Case_1.14",
+    "tests/fixtures/meshes/LakeErie_5k_500.14",
+    "tests/fixtures/meshes/Deleware_Bay_hmin_100_hmax_20000.14",
+]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "fixtures",
         nargs="*",
-        default=[
-            "tests/fixtures/meshes/Test_Case_1.14",
-            "tests/fixtures/meshes/LakeErie_5k_500.14",
-            "tests/fixtures/meshes/Deleware_Bay_hmin_100_hmax_20000.14",
-        ],
-        help="Paths to .14 fixture files",
+        help="Paths to .14 fixture files (default: the pinned Valence fixtures, "
+             "or the bundled meshes when none of them is present)",
     )
     parser.add_argument(
         "--offline",
@@ -222,7 +225,13 @@ def main():
     )
     args = parser.parse_args()
 
-    fixtures = args.fixtures
+    # Only the default list may fall back to other meshes: a report on a mesh
+    # the caller did not name would pass for a report on the one they did.
+    missing = [f for f in args.fixtures if not Path(f).exists()]
+    if missing and not args.offline:
+        parser.error(f"fixture not found: {', '.join(missing)}")
+
+    fixtures = args.fixtures or DEFAULT_FIXTURES
     if args.offline or not any(Path(f).exists() for f in fixtures):
         offline = offline_fixtures()
         if offline:

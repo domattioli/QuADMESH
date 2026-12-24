@@ -17,14 +17,16 @@ fi
 status=0
 for f in "${sdists[@]}"; do
   # sdist entries start with <name>-<version>/
-  if tar -tzf "$f" | grep -E '^[^/]+/cpp/'; then
+  # Listed first, on its own, so an unreadable archive stops the check (set -e).
+  names="$(tar -tzf "$f")"
+  if grep -E '^[^/]+/cpp/' <<<"$names"; then
     echo "check_no_cpp_in_dist: cpp/ found in $f" >&2
     status=1
   fi
 done
 for f in "${wheels[@]}"; do
-  if python3 -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$f" \
-      | grep -E '(^|/)cpp/'; then
+  names="$(python3 -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$f")"
+  if grep -E '(^|/)cpp/' <<<"$names"; then
     echo "check_no_cpp_in_dist: cpp/ found in $f" >&2
     status=1
   fi

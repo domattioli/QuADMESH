@@ -1,6 +1,8 @@
 """Public API stays importable with unchanged signatures (spec 057 FR-003).
 
-Snapshot taken before the sibling-dedupe changes (T003).
+Snapshot taken before the sibling-dedupe changes (T003). Added since, on
+purpose: ``smooth_for_quadrangulation`` (moved from ADMESH, 7088c29) and the
+interior-triangle guard ``InteriorTriangleError`` / ``interior_triangle_rows``.
 """
 from __future__ import annotations
 
@@ -18,14 +20,21 @@ SNAPSHOT = {
     'format_quality_report': "(stats: 'dict') -> 'str'",
     'repair_mesh': "(conn: 'np.ndarray', pts: 'np.ndarray', mid_threshold: 'int' = 0) -> 'tuple[np.ndarray, np.ndarray]'",
     'repair_chilmesh': '(mesh: "\'CHILmesh\'") -> "\'CHILmesh\'"',
+    'smooth_for_quadrangulation': "(p: 'NDArray[np.float64]', t: 'NDArray[np.int64]', fd: 'Callable[[NDArray[np.float64]], NDArray[np.float64]]', h: 'Callable[[NDArray[np.float64]], NDArray[np.float64]] | None' = None, pair_hint: 'bool' = True, n_outer: 'int' = 2) -> 'tuple[NDArray[np.float64], NDArray[np.int64]]'",
+    'interior_triangle_rows': "(mesh: 'CHILmesh') -> 'list'",
+    'InteriorTriangleError': "(mesh: 'CHILmesh', rows) -> 'None'",
     '__version__': None,
     'create_quad_domain': "(mesh: 'CHILmesh', polygon: 'Optional[PolygonInput]' = None) -> 'CHILmesh'",
     'run_pipeline': "(mesh: 'CHILmesh', polygon: 'Optional[np.ndarray]' = None, can_remove_edges: 'bool' = True, n_smooth_iter: 'int' = 3, do_post_process: 'bool' = True, max_outer_iter: 'int' = 5, max_inner_iter: 'int' = 5, method: 'str' = 'quadmesh+', truss_smooth: 'bool' = False, truss_fh=None, refuse_boundary_merge: 'bool' = False, preserve_boundary: 'bool' = False, fan_valence4: 'bool' = False) -> 'CHILmesh'",
 }
 
 
+# Public names served by ``quadmesh.__getattr__``, so absent from ``__all__``.
+LAZY = {"create_quad_domain", "run_pipeline", "InteriorTriangleError", "interior_triangle_rows"}
+
+
 def test_snapshot_covers_all_public_names():
-    assert set(SNAPSHOT) == set(quadmesh.__all__) | {"create_quad_domain", "run_pipeline"}
+    assert set(SNAPSHOT) == set(quadmesh.__all__) | LAZY
 
 
 @pytest.mark.parametrize("name", sorted(SNAPSHOT))
