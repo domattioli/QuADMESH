@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import warnings
+from functools import partial
 
 import chilmesh
 import numpy as np
@@ -14,7 +15,7 @@ from quadmesh import interior_triangle_rows, run_pipeline, tri2quad
 PATH = str(chilmesh.examples.fixture_path("structuredMesh1.14"))
 
 
-@pytest.mark.parametrize("convert", [tri2quad, run_pipeline])
+@pytest.mark.parametrize("convert", [tri2quad, run_pipeline, partial(run_pipeline, preserve_boundary=True)])
 def test_mesh_without_layers_warns_once(convert):
     mesh = CHILmesh.read_from_fort14(PATH, compute_layers=False)
     with pytest.warns(UserWarning, match="no layers.*global matcher.*compute_layers=True") as seen:
@@ -22,7 +23,7 @@ def test_mesh_without_layers_warns_once(convert):
     assert sum("global matcher" in str(w.message) for w in seen) == 1
 
 
-@pytest.mark.parametrize("convert", [tri2quad, run_pipeline])
+@pytest.mark.parametrize("convert", [tri2quad, run_pipeline, partial(run_pipeline, preserve_boundary=True)])
 def test_mesh_with_layers_does_not_warn(convert):
     with warnings.catch_warnings():
         warnings.simplefilter("error")

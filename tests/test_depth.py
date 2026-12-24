@@ -99,10 +99,10 @@ CONVERSIONS = {
     "tri2quad": tri2quad,
     "tri2quad, sweep only": lambda m: tri2quad(m, convex_quads=False),
     "tri2quad, fan": lambda m: tri2quad(m, fan_valence4=True),
-    "pipeline": run_pipeline,
+    "pipeline": lambda m: run_pipeline(m, preserve_boundary=True),
     "pipeline, boundary may change": lambda m: run_pipeline(m, preserve_boundary=False),
-    "pipeline, fan": lambda m: run_pipeline(m, fan_valence4=True),
-    "pipeline, truss": lambda m: run_pipeline(m, truss_smooth=True),
+    "pipeline, fan": lambda m: run_pipeline(m, preserve_boundary=True, fan_valence4=True),
+    "pipeline, truss": lambda m: run_pipeline(m, preserve_boundary=True, truss_smooth=True),
     "pipeline, no post-process": lambda m: run_pipeline(m, do_post_process=False),
     "post-process, repair": lambda m: post_process_routine(
         tri2quad(m, convex_quads=False), repair=True),
