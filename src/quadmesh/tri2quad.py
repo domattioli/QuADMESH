@@ -1181,6 +1181,8 @@ def tri2quad_routine(
             or touches itself, or is extremely thin.
         UserWarning: ``domain`` has no layers (``compute_layers=False``), so the
             experimental global matcher runs and not the layer sweep.
+        UserWarning: the output holds interior triangles. The message gives the
+            number. The layer sweep left none on any test mesh.
 
     Returns:
         A new CHILmesh of quads (quad-pure by default), or quads plus residual
@@ -1327,4 +1329,17 @@ def tri2quad_routine(
     pts_out = points[used]
 
     out = CHILmesh(conn_out, pts_out, grid_name=getattr(parent, "grid_name", None))
+    if surviving_tris.size > 0:
+        # Imported here because pipeline imports this module.
+        from .pipeline import interior_triangle_rows
+
+        n_interior = len(interior_triangle_rows(out))
+        if n_interior:
+            warnings.warn(
+                f"tri2quad left {n_interior} interior triangle(s) in the output "
+                "(see quadmesh.interior_triangle_rows); run_pipeline refuses such "
+                "a mesh",
+                UserWarning,
+                stacklevel=2,
+            )
     return carry_depth(domain, out)

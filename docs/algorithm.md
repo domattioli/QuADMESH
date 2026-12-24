@@ -132,7 +132,7 @@ The global matcher is a port-side experiment. The operator stated on 2026-10-10:
 - Layerless mesh: `domain.n_layers == 0` (`tri2quad.py:1083-1093`). Here it runs with layer priority, sweep seeds, and fold-seam exclusion.
 - Elements that no layer covers, after the per-layer sweep (`tri2quad.py:960-971`). Here it runs with the default interior-first priority, without seeds or forbidden edges.
 
-The second case did not occur on any of 79 test meshes (2026-12-24). In the first case the matcher left between one and five interior triangles on 20 of the same 79 meshes. `tri2quad` returns them, and `run_pipeline` raises `InteriorTriangleError`. The layer sweep left none.
+The second case did not occur on any of 79 test meshes (2026-12-24). In the first case the matcher left between one and five interior triangles on 20 of the same 79 meshes. `tri2quad` returns them with a `UserWarning` that gives their number, and `run_pipeline` raises `InteriorTriangleError`. The layer sweep left none.
 
 The main function is `_match_tris_to_quads` (`tri2quad.py:96`). Its helpers are `_layer_priority` (`tri2quad.py:668`) and `_sweep_pairs` (`tri2quad.py:691`).
 

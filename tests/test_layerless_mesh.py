@@ -1,6 +1,7 @@
 """A mesh without layers takes the experimental global matcher, and says so."""
 from __future__ import annotations
 
+import importlib
 import warnings
 
 import chilmesh
@@ -8,7 +9,7 @@ import numpy as np
 import pytest
 from chilmesh import CHILmesh
 
-from quadmesh import run_pipeline, tri2quad
+from quadmesh import interior_triangle_rows, run_pipeline, tri2quad
 
 PATH = str(chilmesh.examples.fixture_path("structuredMesh1.14"))
 
@@ -35,3 +36,23 @@ def test_one_triangle_pair_has_a_layer():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert tri2quad(mesh).n_elems == 1
+
+
+def test_interior_triangles_in_the_output_are_counted(monkeypatch):
+    """Whatever leaves them, tri2quad says how many there are."""
+    module = importlib.import_module("quadmesh.tri2quad")
+    monkeypatch.setattr(
+        module, "_match_tris_to_quads", lambda tris, *a, **k: ([], list(range(len(tris)))))
+    mesh = CHILmesh.read_from_fort14(PATH, compute_layers=False)
+    expected = len(interior_triangle_rows(mesh))
+    assert expected > 0
+    with pytest.warns(UserWarning, match=rf"left {expected} interior triangle"):
+        out = tri2quad(mesh, remove_boundary_tris=False)
+    assert len(interior_triangle_rows(out)) == expected
+
+
+def test_boundary_triangles_alone_are_not_reported():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = tri2quad(CHILmesh.read_from_fort14(PATH), remove_boundary_tris=False)
+    assert not interior_triangle_rows(out)
