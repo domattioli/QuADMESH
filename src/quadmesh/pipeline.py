@@ -155,7 +155,9 @@ def run_pipeline(
     domain = create_quad_domain(mesh, polygon=polygon)
     # Every boundary vertex stays: even out the sweep before its bad quads are cut
     # again, because that would close each flat boundary quad with short edges.
-    even = preserve_boundary and do_post_process and max_outer_iter > 0 and not fan_valence4
+    # ``even_out`` takes no triangles, and the fans of #133 would not survive it.
+    even = (preserve_boundary and do_post_process and max_outer_iter > 0
+            and not fan_valence4 and not refuse_boundary_merge)
     quad = tri2quad_routine(
         domain, can_remove_edges=can_remove_edges, parent=mesh, method=method,
         refuse_boundary_merge=refuse_boundary_merge,
