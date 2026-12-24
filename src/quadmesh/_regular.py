@@ -29,7 +29,7 @@ from chilmesh import CHILmesh
 
 from ._rows import quad_row_mask
 from .cleanup_boundary_quads import vertices_at
-from .convexify import _splits, _stars
+from .convexify import _clockwise, _splits, _stars
 
 # Longest strip that is tried, in quads, and how many strips per start vertex.
 MAX_STRIP = 14
@@ -726,6 +726,7 @@ def even_out(mesh: CHILmesh, domain: CHILmesh, rounds: int = 2) -> CHILmesh:
     points = np.asarray(mesh.points, dtype=float)
     if not len(quads) or not quad_row_mask(quads).all():
         return mesh
+    quads = np.where(_clockwise(points[quads][:, :, :2])[:, None], quads[:, ::-1], quads)
     given, _ = vertices_at(mesh, domain.points)
     net = QuadNet(quads, points, _wanted_size(domain, points[:, :2]), np.flatnonzero(given))
     if len(net.left) != 4 * len(quads) or len(net.behind) != len(net.ahead) or (
