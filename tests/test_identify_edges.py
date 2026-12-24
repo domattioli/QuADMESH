@@ -7,6 +7,7 @@ import pytest
 
 from chilmesh import CHILmesh
 
+from quadmesh import identify_edges, tri2quad
 from quadmesh.identify_edges import (
     _find_boundary_edge,
     _index_boundary_edges,
@@ -209,3 +210,43 @@ def test_layer_sub_mesh_equals_one_built_on_all_parent_points(seed):
         for v in range(mesh.n_verts):
             assert got.ccw_edges_around_vert(v) == want.ccw_edges_around_vert(v)
             assert got.get_vertex_elements(v) == want.get_vertex_elements(v)
+
+
+def _split_grid(nx, ny):
+    """Grid of unit cells, each cut along the same diagonal."""
+    pts = np.array([[x, y, 0.0] for y in range(ny + 1) for x in range(nx + 1)])
+    tris = []
+    for y in range(ny):
+        for x in range(nx):
+            a = y * (nx + 1) + x
+            tris += [[a, a + 1, a + nx + 2], [a, a + nx + 2, a + nx + 1]]
+    return CHILmesh(np.array(tris), pts)
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize("size", [(1, 1), (2, 2), (6, 5)])
+def test_every_layer_offers_merges_in_both_walking_directions(monkeypatch, size, backwards):
+    """identifyEdgesFun_v2.m:L86-L88 turns the edges around when the path runs
+    counter-clockwise. The outer path does, and without the turn layer 0 of a grid
+    offered no merge at all; a vertex with one interior edge never offered it."""
+    walk = identify_edges.paths_on_outer_vertices
+    monkeypatch.setattr(identify_edges, "paths_on_outer_vertices",
+                        lambda *a: [p[::-1] if backwards else p for p in walk(*a)])
+    mesh = _split_grid(*size)
+    for k in range(mesh.n_layers):
+        sel = identify_edges_in_layer(mesh, k)
+        merged = sel.sub_mesh.adjacencies["Edge2Elem"][sel.removed_edge_ids]
+        assert merged.size > 0
+        assert merged.min() >= 0
+        assert len(np.unique(merged)) == merged.size  # no triangle twice
+
+
+@pytest.mark.parametrize("size", [(1, 1), (3, 3), (6, 5), (9, 4)])
+def test_cut_grid_comes_back_as_its_cells(size):
+    mesh = _split_grid(*size)
+    out = tri2quad(mesh)
+    np.testing.assert_array_equal(out.points, mesh.points)
+    nx = size[0]
+    cells = {frozenset((a, a + 1, a + nx + 2, a + nx + 1))
+             for y in range(size[1]) for a in range(y * (nx + 1), y * (nx + 1) + nx)}
+    assert {frozenset(row) for row in out.connectivity_list.tolist()} == cells

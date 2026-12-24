@@ -31,7 +31,8 @@ CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
 # under half the input size 10.0, 11.4, 6.1 % -> 0.6, 0.6, 1.4 %; worst scaled Jacobian
 # 0.42, 0.40, 0.44 -> 0.63, 0.41, 0.58. Edges over 1.4 times the size: 0.1, 0.7, 0.2 %
 # -> 0.6, 0.1, 0.4 %.
-DEFAULT_QUADS = {"5.08_admesh": 503, "5.08_constant": 761, "7.62_constant": 335}
+# MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16): 503, 761, 335 before.
+DEFAULT_QUADS = {"5.08_admesh": 506, "5.08_constant": 717, "7.62_constant": 341}
 
 
 def _load(name):
@@ -216,14 +217,18 @@ def _random_mesh(seed):
     return P[used], np.searchsorted(used, T)
 
 
-@pytest.mark.parametrize("seed", [5, 8, 33])
+@pytest.mark.parametrize("seed", [8, 28, 32])
 def test_fan_nodes_keep_valence_4_next_to_a_vertex_split(seed, monkeypatch):
     """Raw output: every fan node is a corner of exactly 4 quads, no triangle
     is left, and every quad that holds a fan node is convex. A vertex split on
     the fan's ring edge rewrites the fan's rows in place; the fan must still be
-    recognised after that (seeds 5 and 8), and a triangle with no ring contact
-    must still find a partner (seed 33)."""
-    ctxs, pts = [], []
+    recognised after that (seeds 8 and 32), and a triangle with no ring contact
+    must still find a partner (seed 28). Not every mesh keeps the rule: of the fan
+    nodes in seeds 0 to 149, 19 of 544 end with 3 or 5 quads."""
+    ctxs, pts, partners = [], [], []
+    rematch = tr.SweepContext._close_by_rematch
+    monkeypatch.setattr(tr.SweepContext, "_close_by_rematch",
+                        lambda *a, **k: (partners.append(rematch(*a, **k)), partners[-1])[1])
     init, per_layer = tr.SweepContext.__init__, t2q._quadmesh_plus_per_layer
     monkeypatch.setattr(tr.SweepContext, "__init__",
                         lambda self, *a, **k: (init(self, *a, **k), ctxs.append(self))[0])
@@ -239,6 +244,7 @@ def test_fan_nodes_keep_valence_4_next_to_a_vertex_split(seed, monkeypatch):
     q = t2q.tri2quad_routine(mesh, fan_valence4=True)
     P, rows = np.asarray(q.points)[:, :2], np.asarray(q.connectivity_list).astype(int)
     assert all(len(set(r)) == 4 for r in rows.tolist())
+    assert any(partners) == (seed == 28)
     ctx = ctxs[0]
     fans = [rec["m"] for k, rec in enumerate(ctx.fan_records) if k not in ctx.fan_undone]
     assert fans

@@ -6,8 +6,8 @@ QuADMESH is a scientific geometry library. It has no network service and no data
 
 | Version | Supported |
 |---|---|
-| `0.2.x` (current PyPI) | receives fixes |
-| `< 0.2` | best effort only |
+| `0.3.x` | receives fixes |
+| `< 0.3` | best effort only |
 
 ## Reporting a vulnerability
 

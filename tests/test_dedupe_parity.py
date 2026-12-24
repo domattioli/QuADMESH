@@ -43,8 +43,11 @@ TOL = 1e-6
 # A larger drop, or a drop on another mesh, needs a new decision.
 #   Block_O.14:         mean 0.79453 -> 0.78525, min 0.21352 -> 0.15490
 #   structuredMesh1.14: mean 0.82167 -> 0.81085, min 0.31226 -> 0.33195
-# The ``min`` of Block_O.14 fell by 0.059. That was not part of the decision, so the
-# old value stays pinned and this test still fails on it.
+# MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16); both means and
+# both minima are pinned again, and both minima are above the old 0.21352 and 0.31226:
+#   Block_O.14:         3173 / 0.78525 / 0.15490 -> 2657 / 0.78962 / 0.22651
+#   structuredMesh1.14:  351 / 0.81085 / 0.33195 ->  330 / 1.00000 / 1.00000
+# Before that change:
 # The worst new quad of Block_O.14 sits at a boundary vertex the old output lacks.
 # With preserve_boundary=True, where old and new both keep every boundary vertex:
 #   Block_O.14:         mean 0.78750 -> 0.78488, min 0 -> 0.15490

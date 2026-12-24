@@ -90,7 +90,8 @@ def test_tri2quad_output_is_strictly_convex(name):
     mesh, sweep, out = _outputs(name)
     conn = np.asarray(out.connectivity_list)
 
-    assert len(nonconvex_rows(sweep.connectivity_list, sweep.points)) > 0  # the test has work to do
+    # The sweep of structuredMesh1 has squares only; the others give the test work to do.
+    assert (len(nonconvex_rows(sweep.connectivity_list, sweep.points)) > 0) == (name != "structuredMesh1.14")
     assert all(len(_ids(row)) == 4 for row in conn)
     assert len(nonconvex_rows(conn, out.points)) == 0
     _assert_same_region(np.asarray(sweep.connectivity_list), sweep.points, conn, out.points)
@@ -108,6 +109,9 @@ def test_shape_does_not_get_worse(name):
     _, sweep, out = _outputs(name)
     before, after = shape(sweep), shape(out)
     assert np.median(after) >= np.median(before) - 0.01
+    if name == "structuredMesh1.14":  # squares only, nothing to improve
+        assert np.array_equal(before, after) and before.min() > 0.999
+        return
     assert after.mean() > before.mean()
     assert np.sum(after < 0.2) < np.sum(before < 0.2)
 
@@ -227,8 +231,9 @@ def _digest(table, kind: str) -> str:
 @lru_cache(maxsize=None)
 def _sweep_and_reference(name: str, path: str):
     """The output with ``convex_quads=False`` and its entry in ``raw_sweep.json``,
-    which was written by the code of commit ab19e4e, before the re-cut existed
-    (the depths of donut_domain are newer, see their test).
+    first written by the code of commit ab19e4e, before the re-cut existed. Written
+    again on 2026-12-24 for the MATLAB merge rule on counter-clockwise paths
+    (docs/MAPPING.md, item 16).
     The C++ port and stored results are compared with that output."""
     sweep = _outputs(name)[1] if path == "default" else tri2quad(
         _load(name), convex_quads=False, fan_valence4=True)
