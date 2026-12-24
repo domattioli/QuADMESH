@@ -51,11 +51,14 @@ LEAST, SAVED = 0.1, 0.3
 WALK = 8
 WALK_LOSS = 4.0
 
-# Weights of the cost, in units of one vertex with a valence of 3 or 5.
-LOW, SHORT, LONG, MIDDLE = 20.0, 5.0, 3.0, 3.0
+# Weights of the cost, in units of one vertex with a valence of 3 or 5: a corner sine
+# below 0.3, an edge shorter than ``TOO_SHORT`` or longer than ``TOO_LONG`` times the
+# wanted size, and a vertex at the middle of an edge of the input outline.
+LOW, SHORT, LONG, MIDDLE = 20.0, 8.0, 5.0, 3.0
+TOO_SHORT, TOO_LONG = 0.7, 1.2
 # ``LOW`` at the end, when the flat quads that are left must go, and the longest row of
 # new vertices behind the outline that may help there.
-LAST_LOW, ROW = 100.0, 4
+LAST_LOW, ROW = 50.0, 4
 
 Row = Tuple[int, ...]
 Place = Tuple[float, float]
@@ -244,10 +247,10 @@ class QuadNet:
         rim = self.ideal
         for r, u, v in ((2.0 * a / (si + sj), i, j), (2.0 * b / (sj + sk), j, k),
                         (2.0 * c / (sk + sm), k, m), (2.0 * d / (sm + si), m, i)):
-            if r < 0.7:
-                t = SHORT * (0.7 - r) + 0.1
-            elif r > 1.4:
-                t = LONG * (r - 1.4)
+            if r < TOO_SHORT:
+                t = SHORT * (TOO_SHORT - r) + 0.1
+            elif r > TOO_LONG:
+                t = LONG * (r - TOO_LONG)
             else:
                 continue
             cost += t if u in rim and v in rim else 0.5 * t
