@@ -24,7 +24,8 @@ def table(points, rows):
     pts = np.asarray(points, dtype=float)
     if pts.shape[1] == 2:
         pts = np.column_stack([pts, np.zeros(len(pts))])
-    return SimpleNamespace(points=pts, connectivity_list=np.asarray(rows, dtype=int), layers=None)
+    conn = np.asarray(rows, dtype=int)
+    return SimpleNamespace(points=pts, connectivity_list=conn, n_elems=len(conn), layers=None)
 
 
 def found(points, rows, **kwargs) -> dict:

@@ -1,6 +1,6 @@
 """Mesh element validity entry point (spec 007).
 
-Test-suite-internal. Not public chilmesh API. See issue #142.
+Not public chilmesh API. See issue #142.
 """
 from __future__ import annotations
 
