@@ -428,7 +428,9 @@ def _with_sharp_corners(sides, hole=False):
 # left to gain. The mesh with three sharp corners is also worse itself: 19.5 % short edges
 # (8.1 % before). Three of the five need a third complete run (two before).
 @pytest.mark.parametrize("sides, hole, runs, quads, more, short", [
-    (["top"], False, 1, 0.95, 5, 0.75),
+    # ``short`` was 0.75 from a run that gave 0.71. 9ec0fb0 gave 0.71 to 1.57 in 10 runs with
+    # other last digits, now it is 0.85 in every run (2026-12-25).
+    (["top"], False, 1, 0.95, 5, 0.86),
     (["right"], False, 3, 0.95, 6, 0.5),
     (["right", "left", "top"], False, 3, 0.8, 9, 0.6),
     ([], True, 2, 0.95, 10, 0.55),
@@ -610,7 +612,10 @@ def test_each_fan_at_a_touching_vertex_gets_its_own_copy():
 LIMITS = {
     # 205 quads, 64.7 % regular, 1.3 % long and a worst quad of 0.405 before the pass
     # refused changes that turn a quad over; 212, 68.1 %, 0.4 % and 0.506 since then.
-    "donut": (211, 72.5, 7.0, 89.5, 1.0),
+    # 211 quads and 73.9 % came from the last digit of a length: 9ec0fb0 gave 203 to 212
+    # quads and 68.0 to 74.1 % in 10 runs with other last digits. Now 202, 69.7 %, 5.5 %
+    # short and 0.9 % long in every run (2026-12-25).
+    "donut": (202, 69.5, 7.0, 89.5, 1.0),
     "annulus": (409, 64.5, 13.0, 86.5, 4.5),
     "structured": (330, 99.9, 0.1, 99.9, 0.1),
     "block_o": (2663, 91.5, 0.8, 99.2, 1.8),

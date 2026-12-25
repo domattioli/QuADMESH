@@ -15,11 +15,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
   | | Default | `preserve_boundary=True` |
   |---|---|---|
-  | Boundary vertices lost (of 11,802) | 263 (626 before these changes) | 0 |
-  | Quads | 79,848 (97,307 before) | 78,073 |
-  | Inner vertices with four quads | 79.8 % (80.6 % before) | 89.8 % |
-  | Edges shorter than half the input size | 2.9 % (7.8 % before) | 1.2 % |
-  | Quads with quality below 0.2 | 12 (555 before) | 11 |
+  | Boundary vertices lost (of 11,802) | 265 (626 before these changes) | 0 |
+  | Quads | 79,878 (97,307 before) | 77,575 |
+  | Inner vertices with four quads | 79.7 % (80.6 % before) | 92.3 % |
+  | Edges shorter than half the input size | 2.9 % (7.8 % before) | 0.8 % |
+  | Quads with quality below 0.2 | 9 (555 before) | 8 |
   | Quads that are not convex | 0 (385 before) | 0 |
   | Run time (before = 1), four of the meshes | about 0.3 | about 1.1 |
 
@@ -37,6 +37,7 @@ Version 0.2.6 can return a damaged mesh, and it gives no message. Convert every 
 - **Holes, overlapping quads and interior triangles.** They occur in meshes with very uneven element sizes, and holes and overlaps also in meshes converted with `compute_layers=False`. Compare the area and the number of boundary loops with the input; `quadmesh.interior_triangle_rows` finds the triangles.
 
 ### Fixed
+- The same mesh gives the same quads on every computer. Before, the last digit of a computed length or angle, which depends on the processor, could choose between two equally good quads. Scores are now rounded to 9 digits before they are compared.
 - Every node of the output gets the depth of the input bed at its place. At a wall of zero width, each node takes the depth of its own side.
 - `tri2quad` cuts a small patch again around each quad with a corner of 180 degrees or more (#140, #145, #147). The outline of the patch stays, and no input vertex moves. If no cut works, the quad stays and you get a `RuntimeWarning`.
 - `tri2quad` leaves no interior triangle, that is a triangle without an edge on the boundary. Version 0.2.6 left some without a message: in 34 of 242 made-up meshes with very uneven element sizes, and in meshes with tiny elements far from the coordinate origin. A triangle at the boundary can still stay where a new vertex has no valid place: in 19 of 150 random meshes read without layers, and in none of them read with layers.

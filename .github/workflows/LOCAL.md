@@ -7,3 +7,4 @@ workflows fail the workflow-conformance gate.
 | Workflow | Justification |
 |---|---|
 | `publish.yml` | PyPI release, tag-triggered — repo-specific release pipeline |
+| `cpp.yml` | Builds and tests the C++ code in `cpp/` on Linux and macOS, only when that code changes |

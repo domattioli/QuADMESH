@@ -87,12 +87,12 @@ quad.write_to_fort14("output.14")
 
 | | Default | `preserve_boundary=True`, `--preserve-boundary` |
 |---|---|---|
-| Boundary vertices of the input | the cleanup may delete some, as in MATLAB; 263 of 11,802 lost | all kept |
-| Quads | 79,848 | 78,073 |
-| Inner vertices with four quads | 79.8 % | 89.8 % |
-| Edges shorter than half the input size | 2.9 % | 1.2 % |
-| Median quality | 0.927 | 0.957 |
-| Quads with quality below 0.2 | 12 | 11 |
+| Boundary vertices of the input | the cleanup may delete some, as in MATLAB; 265 of 11,802 lost | all kept |
+| Quads | 79,878 | 77,575 |
+| Inner vertices with four quads | 79.7 % | 92.3 % |
+| Edges shorter than half the input size | 2.9 % | 0.8 % |
+| Median quality | 0.927 | 0.968 |
+| Quads with quality below 0.2 | 9 | 8 |
 | Quads that are not convex | 0 | 0 |
 | Run time | 1 | about 3 |
 

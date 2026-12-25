@@ -118,7 +118,8 @@ def _worst_corner(
     cross = after[..., 0] * before[..., 1] - after[..., 1] * before[..., 0]
     length = np.hypot(after[..., 0], after[..., 1]) * np.hypot(before[..., 0], before[..., 1])
     sines = np.divide(cross, length, out=np.full_like(cross, -1.0), where=length > 0)
-    return sines.min(axis=(1, 2))
+    # Rounded, so that equal places tie on every processor.
+    return np.round(sines.min(axis=(1, 2)), 9)
 
 
 def _place(

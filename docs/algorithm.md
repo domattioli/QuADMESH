@@ -114,18 +114,18 @@ With `preserve_boundary=True`, `run_pipeline` makes the re-cut after the pass of
 
 | | Default | `preserve_boundary=True`, `--preserve-boundary` |
 |---|---|---|
-| Boundary vertices of the input | the cleanup may delete some, as in MATLAB; 263 of 11,802 lost | all kept |
-| Quads | 79,848 | 78,073 |
-| Inner vertices with four quads | 79.8 % | 89.8 % |
-| Edges shorter than half the input size | 2.9 % | 1.2 % |
-| Median quality | 0.927 | 0.957 |
-| Quads with quality below 0.2 | 12 | 11 |
+| Boundary vertices of the input | the cleanup may delete some, as in MATLAB; 265 of 11,802 lost | all kept |
+| Quads | 79,878 | 77,575 |
+| Inner vertices with four quads | 79.7 % | 92.3 % |
+| Edges shorter than half the input size | 2.9 % | 0.8 % |
+| Median quality | 0.927 | 0.968 |
+| Quads with quality below 0.2 | 9 | 8 |
 | Quads that are not convex | 0 | 0 |
 | Run time | 1 | about 3 |
 
 Sums over 30 meshes of the Valence registry with 152,791 triangles. Quality is the sine of the worst corner of a quad (1 for a rectangle). "Median quality" is the mean of the 30 mesh medians, weighted by the number of quads. Take the default for speed or to stay closest to the MATLAB code, and `preserve_boundary=True` when the coast must stay exact or the quads should be more regular.
 
-With `preserve_boundary=True` every original boundary vertex stays; section 4.1 tells how. With `polygon` the outline of the selected part stays, its cut line included. By default the boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes that loses 8 (`Block_O`), 17 (`annulus_200pts`), 32 (`donut_domain`) and 0 (`structuredMesh1`) of them. `post_process_routine` alone works like MATLAB unless it gets `preserve_boundary=True`.
+With `preserve_boundary=True` every original boundary vertex stays; section 4.1 tells how. With `polygon` the outline of the selected part stays, its cut line included. By default the boundary-quad cleanup collapses side vertices into the corner, as the MATLAB code does. On the bundled meshes that loses 8 (`Block_O`), 18 (`annulus_200pts`), 32 (`donut_domain`) and 0 (`structuredMesh1`) of them. `post_process_routine` alone works like MATLAB unless it gets `preserve_boundary=True`.
 
 ### 4.1 With every boundary vertex kept, the sweep is evened out first
 
@@ -142,8 +142,8 @@ A change counts only when it lowers a cost: the valence of the vertices, the sha
 
 | Mesh | Quads per half input triangle | Regular inner vertices | Edges under half the input size |
 |---|---|---|---|
-| `donut_domain` | 1.36 to 1.53 | 34.3 % to 73.9 % | 13.9 % to 6.4 % |
-| `annulus_200pts` | 1.48 to 1.41 | 39.6 % to 65.3 % | 26.2 % to 12.2 % |
+| `donut_domain` | 1.36 to 1.46 | 34.3 % to 69.7 % | 13.9 % to 5.5 % |
+| `annulus_200pts` | 1.48 to 1.42 | 39.6 % to 66.1 % | 26.2 % to 12.5 % |
 | `Block_O` | 1.02 to 1.02 | 81.6 % to 92.1 % | 1.2 % to 0.4 % |
 | `structuredMesh1` | 1.00 to 1.00 | 100.0 % to 100.0 % | 0.0 % to 0.0 % |
 

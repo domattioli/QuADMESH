@@ -144,7 +144,7 @@ class QuadNet:
         (px, py), (nx, ny), (x, y) = self.xy[self.behind[v]], self.xy[self.ahead[v]], self.xy[v]
         ax, ay, bx, by = nx - x, ny - y, px - x, py - y
         angle = atan2(ax * by - ay * bx, ax * bx + ay * by) % (2 * pi)
-        return max(1, round(angle / (pi / 2)))
+        return max(1, round(round(angle / (pi / 2), 9)))  # inner round: 135 degrees is a tie
 
     def around(self, v: int) -> List[int]:
         """Vertices joined to ``v`` by an edge."""
@@ -247,8 +247,8 @@ class QuadNet:
         if a == 0.0 or b == 0.0 or c == 0.0 or d == 0.0:
             worst = -1.0
         else:
-            worst = min((ax * by - ay * bx) / (a * b), (bx * cy - by * cx) / (b * c),
-                        (cx * dy - cy * dx) / (c * d), (dx * ay - dy * ax) / (d * a))
+            worst = round(min((ax * by - ay * bx) / (a * b), (bx * cy - by * cx) / (b * c),
+                              (cx * dy - cy * dx) / (c * d), (dx * ay - dy * ax) / (d * a)), 9)
         cost = 0.0
         if worst < 0.8:
             cost = 0.8 - worst
@@ -260,6 +260,7 @@ class QuadNet:
         rim = self.ideal
         for r, u, v in ((2.0 * a / (si + sj), i, j), (2.0 * b / (sj + sk), j, k),
                         (2.0 * c / (sk + sm), k, m), (2.0 * d / (sm + si), m, i)):
+            r = round(r, 9)
             if r < TOO_SHORT:
                 t = SHORT * (TOO_SHORT - r) + 0.1
             elif r > TOO_LONG:
@@ -367,10 +368,11 @@ class QuadNet:
         after = [*rows, *(self.rows[r] for r in rest)]
         for q in after:
             gain -= self.quad_cost(q, xy, size)
-            if gain < least:
+            if gain < least - 1e-9:
                 break
         else:
-            if not any(map(self._folded, after)):
+            gain = round(gain, 9)  # equal gains tie on every machine
+            if gain >= least and not any(map(self._folded, after)):
                 change = _Change(gain, dead, rows, {v: xy[v] for v in old}, tuple(xy[n0:]))
         for v, place in old.items():
             xy[v] = place
@@ -697,7 +699,7 @@ def _best_step(net: QuadNet, v: int, least: float) -> Optional[_Change]:
     closed = []
     for r in sorted(net.at[v]):
         a, b, c, d = net.rows[r]
-        closed += [(net.closing(a, c, b, d), r, (a, c)), (net.closing(b, d, a, c), r, (b, d))]
+        closed += [(round(net.closing(a, c, b, d), 9), r, (a, c)), (round(net.closing(b, d, a, c), 9), r, (b, d))]
     for _, _, pair in sorted(closed)[:CLOSED_TRIED]:
         best = net.merge([pair], least if best is None else best.gain) or best
     for dead, rows, new in _opens(net, v):
