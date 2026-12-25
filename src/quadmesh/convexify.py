@@ -115,7 +115,8 @@ def _sines(ahead: np.ndarray, length: np.ndarray) -> np.ndarray:
     cross = back[..., 0] * ahead[..., 1] - back[..., 1] * ahead[..., 0]
     scale = length * length[..., last]
     ok = scale > 0.0
-    return np.where(ok, cross / np.where(ok, scale, 1.0), -1.0)
+    # Rounded, so that equal corners tie on every processor.
+    return np.round(np.where(ok, cross / np.where(ok, scale, 1.0), -1.0), 9)
 
 
 def _clockwise(quads_xy: np.ndarray) -> np.ndarray:

@@ -78,7 +78,7 @@ def corner_sines(points: np.ndarray, conn: np.ndarray) -> np.ndarray:
         behind = np.roll(ahead, 1, axis=1)
         size = np.linalg.norm(ahead, axis=2) * np.linalg.norm(behind, axis=2)
         cross = behind[..., 0] * ahead[..., 1] - behind[..., 1] * ahead[..., 0]
-        out[rows, :n] = np.where(size > 0, cross / np.where(size > 0, size, 1.0), -1.0)
+        out[rows, :n] = np.round(np.where(size > 0, cross / np.where(size > 0, size, 1.0), -1.0), 9)
         out[rows, n:] = np.inf
     return out
 
@@ -126,7 +126,7 @@ def _angle_deg(p_corner: np.ndarray, p_a: np.ndarray, p_b: np.ndarray) -> float:
     if na == 0 or nb == 0:
         return 0.0
     cos = float(np.dot(va, vb) / (na * nb))
-    return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+    return round(math.degrees(math.acos(max(-1.0, min(1.0, cos)))), 9)
 
 
 def _shift_to_target_angle(
@@ -160,7 +160,7 @@ def _interior_angle_deg(p_corner: np.ndarray, p_prev: np.ndarray, p_next: np.nda
     va = np.asarray(p_next, dtype=float)[:2] - np.asarray(p_corner, dtype=float)[:2]
     vb = np.asarray(p_prev, dtype=float)[:2] - np.asarray(p_corner, dtype=float)[:2]
     cross = float(va[0] * vb[1] - va[1] * vb[0])
-    return math.degrees(math.atan2(cross, float(np.dot(va, vb)))) % 360.0
+    return round(math.degrees(math.atan2(cross, float(np.dot(va, vb)))) % 360.0, 9)
 
 
 def _scan_bad_quads(mesh: CHILmesh):

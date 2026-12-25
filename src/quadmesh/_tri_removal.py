@@ -347,7 +347,11 @@ def edge_insertion(domain: CHILmesh, work: WorkingMesh, tri_elem_id: int,
 
 
 def _corner_sines(poly: np.ndarray) -> np.ndarray:
-    """Signed sine of each interior corner of a CCW polygon (> 0 = convex)."""
+    """Signed sine of each interior corner of a CCW polygon (> 0 = convex).
+
+    Rounded to 9 digits. Two mirrored candidates are equally good, but their
+    last digits differ from processor to processor. Rounded, they tie, and the
+    next rule decides the same way on every machine."""
     k = poly.shape[0]
     out = np.empty(k)
     for i in range(k):
@@ -355,7 +359,7 @@ def _corner_sines(poly: np.ndarray) -> np.ndarray:
         e2 = poly[(i - 1) % k] - poly[i]
         n = float(np.hypot(*e1) * np.hypot(*e2))
         out[i] = (e1[0] * e2[1] - e1[1] * e2[0]) / n if n > 0.0 else -1.0
-    return out
+    return np.round(out, 9)
 
 
 def _signed_area(poly: np.ndarray) -> float:
@@ -1888,7 +1892,9 @@ class SweepContext:
         ``sides`` are the three rotations of the CCW triangle, ``ring`` the
         ones whose first edge is a ring edge."""
         # Port tie-break: longest ring edge first (MATLAB takes the first one).
-        ring = sorted(ring, key=lambda s: -float(np.hypot(*(self.xy(s[0]) - self.xy(s[1])))))
+        lengths = {s: float(np.hypot(*(self.xy(s[0]) - self.xy(s[1])))) for s in ring}
+        longest = max(lengths.values(), default=0.0) or 1.0
+        ring = sorted(ring, key=lambda s: -round(lengths[s] / longest, 9))
         # Valence ruling: a bisection and every vertex split of this
         # triangle compete in one pool (MATLAB tries bisection first).
         plans = [p for p in (self._bisect_plan(r, x, y, z) for x, y, z in ring)

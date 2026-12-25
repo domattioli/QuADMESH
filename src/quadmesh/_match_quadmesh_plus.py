@@ -399,4 +399,5 @@ def _quad_quality_pair(
             return 0.0
         cos = float(np.clip(np.dot(aa, bb) / (na * nb), -1.0, 1.0))
         worst = max(worst, abs(np.degrees(np.arccos(cos)) - 90.0))
-    return max(0.0, 1.0 - worst / 90.0)
+    # Rounded, so that equal shapes tie on every processor.
+    return round(max(0.0, 1.0 - worst / 90.0), 9)
