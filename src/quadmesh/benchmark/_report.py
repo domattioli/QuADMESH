@@ -1,4 +1,4 @@
-"""Markdown and JSON reports (contracts/cli-and-results.md)."""
+"""Markdown and JSON reports."""
 from __future__ import annotations
 
 import json
@@ -32,21 +32,33 @@ def _md_row(r: BenchmarkRow) -> str:
     return "| " + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in cells) + " |"
 
 
-NOTES = [
-    "Notes:",
-    "",
-    "- Lost is the number of input boundary vertices with no match in the output boundary. "
-    "Added is the number of new output boundary vertices. QuADMESH+ point insertion adds "
-    "boundary vertices (R5). The QuADMESH+ lost count comes from the boundary-quad cleanup "
-    "step in post-processing, which collapses boundary quads. Smoothing does not move "
-    "boundary vertices.",
-    "- QuADMESH+ skew min is 0.000 on every bundled mesh in this table.",
-    "- Simple reference baseline: pairs adjacent triangles greedily; included for comparison only.",
-    "- A \"not installed\" row means the executable was absent on the machine that produced "
-    "this table. Gmsh and QuadriFlow were absent, so neither has a measured row.",
-    "- QuadriFlow remeshes from a cross field and may move or drop boundary vertices (R3). "
-    "Read its boundary columns when a row exists.",
-]
+def _notes(rows) -> list[str]:
+    """Notes under the tables. Each one is printed only if it is true of ``rows``."""
+    by_adapter: dict[str, list[BenchmarkRow]] = {}
+    for r in rows:
+        by_adapter.setdefault(r.adapter, []).append(r)
+    notes = [
+        "- Lost is the number of input boundary vertices with no match in the output boundary. "
+        "Added is the number of new output boundary vertices.",
+    ]
+    own = [r for r in by_adapter.get("quadmesh-plus", []) if r.status == "ok"]
+    if own:
+        notes[0] += (
+            " The layer sweep of QuADMESH+ adds boundary vertices."
+        )
+        if all(_f(r.skew_min) == "0.000" for r in own):
+            notes.append("- QuADMESH+ skew min is 0.000 on every mesh in this table.")
+    if "greedy-tri-merge" in by_adapter:
+        notes.append("- Greedy recombination pairs adjacent triangles greedily; "
+                     "it is a reference for comparison only.")
+    absent = [n for n, rs in by_adapter.items() if any(r.status == "not installed" for r in rs)]
+    if absent:
+        notes.append("- A \"not installed\" row means the executable was absent on the machine "
+                     f"that produced this table: {', '.join(sorted(absent))}.")
+    if any(r.status == "ok" for r in by_adapter.get("quadriflow", [])):
+        notes.append("- QuadriFlow remeshes from a cross field and may move or drop boundary "
+                     "vertices. Read its boundary columns.")
+    return ["Notes:", "", *notes]
 
 
 def to_markdown(record) -> str:
@@ -58,13 +70,14 @@ def to_markdown(record) -> str:
         out.append("")
     tools = ", ".join(f"{k} {v}" for k, v in sorted(record.tools.items())) or "none"
     out += [f"Tools: {tools}. Date: {record.date}. quadmesh {record.quadmesh_version}.",
-            f"Reproduce: `{record.command}`", "", *NOTES, ""]
+            f"Reproduce: `{record.command}`", "", *_notes(record.rows), ""]
     return "\n".join(out)
 
 
 def to_json(record, path=None) -> str:
     data = {"schema_version": record.schema_version,
             "quadmesh_version": record.quadmesh_version, "date": record.date,
+            "command": record.command,
             "tools": record.tools, "meshes": record.meshes,
             "rows": [r.to_dict() for r in record.rows]}
     text = json.dumps(data, indent=2) + "\n"
@@ -81,4 +94,6 @@ def load_json(path):
         quadmesh_version=d["quadmesh_version"], date=d["date"], tools=d["tools"],
         meshes=d["meshes"], rows=[BenchmarkRow(**r) for r in d["rows"]],
         schema_version=d["schema_version"],
+        # Files written before the command was stored do not have it.
+        command=d.get("command", "not recorded"),
     )

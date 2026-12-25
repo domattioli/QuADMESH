@@ -6,12 +6,9 @@ module runs the ``gmsh`` executable as a subprocess, never imports its Python
 bindings, and redistributes nothing from Gmsh. Set ``QUADMESH_GMSH`` to a
 specific executable to override the PATH lookup.
 
-NOT VERIFIED: no Gmsh binary was available when this was written. The ``.geo``
-script below follows research.md R2 and was never run. ``RecombineMesh`` on a
-merged discrete mesh may need ``CreateGeometry;`` or ``Mesh.RecombineAll = 1``
-depending on the Gmsh version, and the batch flag (``-``) is also unchecked.
-Verify on a machine with Gmsh installed (spec 058 tasks T019, T021) and record
-the working script here.
+Run with Gmsh 5.0.0 on three CHILmesh examples. ``CreateTopology`` is needed:
+without it Gmsh drops the elements along the boundary of the merged mesh and
+still reports success. Triangles that Blossom cannot pair stay in the result.
 """
 from __future__ import annotations
 
@@ -33,6 +30,7 @@ GEO = """\
 Merge "in.msh";
 Mesh.MshFileVersion = 2.2;
 Mesh.RecombinationAlgorithm = 1;   // Blossom
+CreateTopology;
 RecombineMesh;
 Save "out.msh";
 """

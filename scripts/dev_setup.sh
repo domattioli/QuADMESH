@@ -3,7 +3,7 @@
 #
 # The routine's QuADMESH validation gate is `pytest tests/`, but a fresh
 # container ships without numpy/scipy/chilmesh/pytest. chilmesh installs from
-# PyPI (`chilmesh>=1.2.1`) as a normal dependency of `quadmesh[dev]`.
+# PyPI (`chilmesh>=1.6.0,<3`) as a normal dependency of `quadmesh[dev]`.
 # Optional developer override: set QUADMESH_CHILMESH_SRC=<path> to
 # editable-install a local CHILmesh checkout first. If that path holds no
 # checkout, the script prints a notice and uses the PyPI release. Idempotent.

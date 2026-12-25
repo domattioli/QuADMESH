@@ -65,3 +65,7 @@ global-exclude facts.yml
 exclude scripts/onstart_local.sh
 global-exclude .zenodo.json
 # <<< release-ignore:end
+prune cpp
+include AI-TRAINING.md
+include NOTICE
+recursive-include LICENSES *

@@ -1,4 +1,4 @@
-"""Mesh quality stats. Port of MATLAB plotQualityProgress minus the plot."""
+"""Mesh quality numbers. Port of MATLAB plotQualityProgress without the plot."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def count_concave_quads(points, conn) -> int:
         if len(v) != 4 or len(set(v)) != 4:
             continue
         p = pts[v]
-        x, y = p[:, 0], p[:, 1]
+        x, y = (p - p[0]).T  # absolute coordinates lose the digits of a tiny quad
         area2 = float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
         if area2 < 0:
             p = p[::-1]
@@ -36,10 +36,11 @@ def count_concave_quads(points, conn) -> int:
 
 
 def compute_quality_stats(mesh: CHILmesh) -> dict:
-    """Compute element quality statistics.
+    """Skew quality of the elements, from ``chilmesh.element_quality``.
 
-    Delegates to standalone chilmesh.element_quality(metric='skew') for canonical
-    quality scoring (MADMESHing#48 unification; CHILmesh#206 skew parity).
+    Returns a dict with ``mean``, ``min``, ``max``, ``std``, the number and the
+    percentage of elements under 0.3 (``n_bad``, ``pct_bad``), ``n_elems``, and the
+    number of quads with a reflex corner (``n_concave``).
     """
     quality_arr = element_quality(mesh.points, mesh.connectivity_list, metric="skew")
     n_bad = int(np.sum(quality_arr < 0.3))
@@ -59,7 +60,7 @@ def compute_quality_stats(mesh: CHILmesh) -> dict:
 
 
 def format_quality_report(stats: dict) -> str:
-    """Format quality stats as single-line string."""
+    """The result of ``compute_quality_stats`` in one line of text."""
     return (
         f"quality: mean={stats['mean']:.3f}  "
         f"min={stats['min']:.3f}  "

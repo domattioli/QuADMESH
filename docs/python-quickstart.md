@@ -1,60 +1,36 @@
-# quadmesh
+# Python quickstart
 
-Tri-to-quad mesh generator. Port of MATLAB QuADMESH+. Built on `chilmesh`.
+For installation see the [README](../README.md).
 
-## Pipeline
-
-```
-tri -> create_quad_domain -> tri2quad -> post_process -> quad
-```
-
-1. `create_quad_domain`: pick tris (whole mesh or polygon mask).
-2. `tri2quad`: sweep layers outward, merge tri pairs into quads.
-3. `post_process`: doublet collapse, quad-vert merge, boundary cleanup, smooth.
-
-## Install
-
-```bash
-pip install -e .
-pytest          # 25+ tests
-```
-
-## Use
+## Convert a mesh
 
 ```python
 from chilmesh import CHILmesh
-from quadmesh import tri2quad, post_process, fem_smoother
+from quadmesh import run_pipeline
 
 tri = CHILmesh.read_from_fort14("mesh.14")
-quad = tri2quad(tri)
-quad = post_process(quad, n_smooth_iter=50)
+quad = run_pipeline(tri)
+quad.write_to_fort14("out.14")
 ```
 
-## CLI
+`run_pipeline(tri, preserve_boundary=True)` keeps every boundary vertex of the input; the default may delete some, as the MATLAB code does ([two modes](../README.md#two-modes)). It runs these steps:
+
+1. `create_quad_domain`: select the triangles (whole mesh, or the part inside a polygon).
+2. `tri2quad`: sweep the layers outward and merge pairs of triangles into quads.
+3. Only with `preserve_boundary=True`: `even_out`, an internal step, to reduce flat boundary quads and irregular vertices ([algorithm, section 4.1](algorithm.md#41-with-every-boundary-vertex-kept-the-sweep-is-evened-out-first)).
+4. `post_process`: doublet collapse, quad-vertex merge, boundary cleanup, smoothing.
+
+If you call `tri2quad` and `post_process` yourself, step 3 is missing, so with `preserve_boundary=True` you get another mesh than from `run_pipeline`.
+
+The output has no open or land boundary segments (NOPE and NBOU blocks). Define them again before you run a model.
+
+## Command line
 
 ```bash
 quadmesh mesh.14 -o out.14
-quadmesh mesh.14 -o out.14 --no-remove-edges --n-smooth-iter 100
-quadmesh mesh.14 -o out.14 --no-post-process
+quadmesh mesh.14 -o out.14 --preserve-boundary  # keep every boundary vertex
+quadmesh mesh.14 -o out.14 --no-remove-edges    # do not collapse boundary quads
+quadmesh mesh.14 -o out.14 --no-post-process    # stop after tri2quad
 ```
 
-## v0.2 new
-
-- `CleanupBoundaryQuads` shift mode (`can_remove_edges=False`). It moves a corner inward.
-- `fem_smoother`. FEM direct-solve smoother, n_iter passes. Port of the FEM half of MATLAB `twoPartSmoother.m` (MCSmooth half not ported).
-- 25+ tests.
-
-## Numbers
-
-| Mesh | Tris | Layers | Pipeline |
-|---|---|---|---|
-| Test_Case_1 | 2417 | 7 | <1 s |
-| Block_O | 5214 | 9 | ~1.2 s |
-
-## Source information
-
-MAT src: `../02_QuADMESH_Library/`. Map: `MAPPING.md`. Spec: `../specs/001-matlab-to-python-port/`.
-
-## Cite
-
-Mattioli, D. O. (2017). _QuADMESH+: A Quadrangular ADvanced Mesh Generator_. Master's thesis, OSU.
+The functions and the MATLAB files they replace are listed in [MAPPING.md](MAPPING.md).

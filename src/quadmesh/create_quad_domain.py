@@ -1,9 +1,6 @@
-"""Subset selection for tri→quad conversion. Port of createQuadDomain.m.
+"""Select the triangles to convert. Port of MATLAB createQuadDomain.m.
 
-MATLAB had 3 strategies (all-mesh, distance-from-shoreline, polygon).
-v0.1 supports only:
-    - None polygon → all triangles
-    - polygon ndarray → tris with at least one vert in polygon
+MATLAB can also select by the distance from the shoreline; that is not ported.
 """
 
 from __future__ import annotations
@@ -20,16 +17,18 @@ PolygonInput = Union[np.ndarray, Sequence[np.ndarray]]
 
 
 def create_quad_domain(mesh: CHILmesh, polygon: Optional[PolygonInput] = None) -> CHILmesh:
-    """Pick the tri subset to convert.
+    """The triangles of ``mesh`` with at least one vertex inside ``polygon``.
 
     Args:
         mesh: Triangular CHILmesh.
-        polygon: Either a single ``(N,2)`` array of XY points, or a list of
-            such arrays (union mask). ``None`` → all tris.
+        polygon: One ``(N, 2)`` array of XY points, or a list of such arrays
+            (their union). ``None`` selects all triangles.
 
     Returns:
-        New CHILmesh of selected tris. Points list unchanged (extra verts get
-        pruned by `remove_unused_vertices` downstream if needed).
+        New CHILmesh. It keeps all vertices, also those that no triangle uses.
+
+    Raises:
+        ValueError: no triangle has a vertex inside.
     """
     if polygon is None:
         return mesh.copy() if hasattr(mesh, "copy") else mesh
@@ -48,7 +47,7 @@ def create_quad_domain(mesh: CHILmesh, polygon: Optional[PolygonInput] = None) -
 
     elem_in = np.any(in_pts[mesh.connectivity_list[:, :3]], axis=1)
     if not elem_in.any():
-        raise ValueError("polygon flagged no triangles")
+        raise ValueError("no triangle has a vertex inside the polygon")
 
     sub_conn = mesh.connectivity_list[elem_in]
     return CHILmesh(sub_conn, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None))

@@ -1,8 +1,4 @@
-"""Mesh element validity test-suite helpers (spec 007).
-
-This package is test-suite-internal. It is NOT part of the public chilmesh API.
-Promotion to ``chilmesh.validate`` is tracked at issue #142.
-"""
+"""Mesh element validity checks. ``README.md`` in this package lists them."""
 from quadmesh.validation.types import (
     InformationalNote,
     MeshValidityReport,

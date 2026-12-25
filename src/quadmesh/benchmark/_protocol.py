@@ -1,8 +1,8 @@
-"""Adapter protocol, registry, availability, options, result (spec 058).
+"""Adapter protocol, registry, availability, options, result.
 
 An adapter turns a triangular CHILmesh into a quad (or mixed) CHILmesh and
-reports metadata. Register one with ``@register``; the runner, CLI and
-contract tests pick it up with no other edit.
+reports metadata. Register one with ``@register``; the runner and the command
+then find it.
 """
 from __future__ import annotations
 

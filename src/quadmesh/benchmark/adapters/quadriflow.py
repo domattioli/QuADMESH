@@ -3,22 +3,14 @@
 QuadriFlow (Huang et al. 2018) is MIT licensed. Nothing is vendored. Route 1:
 the optional ``pyquadriflow`` package (``quadmesh[bench-quadriflow]``, Linux and
 Windows only, pre-alpha), used when importable. Route 2: the ``quadriflow``
-executable on PATH or named by ``QUADMESH_QUADRIFLOW``, run as a subprocess.
+executable on PATH or named by ``QUADMESH_QUADRIFLOW``, run as a subprocess; on
+macOS only this route works.
 
-NOT VERIFIED: no QuadriFlow binary or pyquadriflow install was available when
-this was written. The pyquadriflow call (``pyQuadriFlow.pyQuadriFlow.pyquadriflow``,
-nine positional arguments, returns dict with ``vertices`` and ``faces``) was read
-from the 0.0.4 wheel source and never run. The command line (``quadriflow -i in.obj -o out.obj -f N``) follows research.md R3
-and was never run. The behavior on the open planar bundled meshes is unknown.
-QuadriFlow remeshes from a cross field and expects a manifold, usually closed,
-surface, so on an open planar domain it may move or drop boundary vertices or
-fail. The boundary columns of the results table report what it did. Record the
-observed behavior here after running spec 058 tasks T020 and T021 on a machine
-with the executable.
-
-PyPI: ``pyquadriflow`` 0.0.4 (MIT, pre-alpha) bundles only a Linux ``.so`` and
-a Windows ``.dll``, so the extra carries a platform marker and macOS relies on
-the executable route.
+The package route was run with version 0.0.4 on three CHILmesh examples. The
+subprocess route was never run. QuadriFlow remeshes from a cross field and is
+made for surfaces. On open planar domains it moves boundary vertices, and some
+results have folded or overlapping quads. The boundary columns of the results
+table report what it did.
 """
 from __future__ import annotations
 
@@ -76,7 +68,7 @@ class QuadriFlow:
         return P.Availability(True, "unknown", exe, "")
 
     def _run_module(self, mesh, conn_in, faces, t0):
-        """UNVERIFIED: argument order follows the pyquadriflow 0.0.4 source."""
+        """Argument order of pyquadriflow 0.0.4."""
         fn = _py_remesh()
         try:
             c0 = time.perf_counter()

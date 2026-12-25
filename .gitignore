@@ -3,6 +3,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .venv/
+.env
 .coverage
 build/
 dist/
@@ -25,3 +26,4 @@ tests/fixtures/meshes/
 .introspect/
 docs/introspections/
 .planning/introspections/
+cpp/build/

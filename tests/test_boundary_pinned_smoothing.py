@@ -79,31 +79,54 @@ def _interior_tris(q):
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_preserve_boundary_keeps_original_vertices(name):
+def test_preserve_boundary_keeps_every_boundary_vertex(name):
     m = _load(name)
     q = run_pipeline(m, preserve_boundary=True)
     assert _lost(m, q) == 0
     assert _interior_tris(q) == 0
 
 
-# Default is MATLAB-faithful: cleanup_boundary_quads may drop boundary vertices.
+# preserve_boundary=False works like MATLAB: cleanup_boundary_quads may drop boundary vertices.
 # Measured counts on the bundled meshes; update if cleanup behavior changes.
 # Conforming sweep (SweepContext): a layer-0 leftover tri is closed by
 # bisecting its boundary edge at the midpoint, which leaves a flat
 # boundary quad that the collapse removes with its two original boundary
 # vertices. Before, those tris took a hanging-node insertion instead.
 # Block_O 12 -> 40, annulus 18 -> 100, donut 4 -> 0, structuredMesh1 2 -> 10.
-DEFAULT_LOST = {
-    "Block_O.14": 40,
-    "annulus_200pts.fort.14": 100,
-    "donut_domain.fort.14": 0,
-    "structuredMesh1.14": 10,
+# MATLAB bookkeeping restored (tElemID split, CASE 2 fans + bridge, valence
+# choice): annulus 100 -> 96 (re-measured: old code 100, new code 96); the
+# other three unchanged.
+# Valence ruling (bisection and vertex splits in one pool, final-valence
+# cost): Block_O 40 -> 39, annulus 96 -> 115, structuredMesh1 10 -> 9
+# (re-measured before/after that change).
+# Collapse guard (a domain corner stays, no neighbour folds, limited change of
+# the outline): fewer vertices lost. Block_O 39 -> 38, annulus 115 -> 106,
+# structuredMesh1 9 -> 6 (re-measured before/after that change).
+# Convex re-cut in tri2quad: a flat boundary quad is cut again there and no
+# longer needs a collapse that deletes two boundary vertices. Block_O 38 -> 5,
+# annulus 106 -> 21, structuredMesh1 6 -> 0.
+# Donut 0 -> 28 goes up because the old 0 was a defect. The file has depth 5,
+# vertices that tri2quad adds have depth 0, and the test for a domain corner
+# measured its angle in space, so no quad was cleaned up: 12 quads were not
+# convex and 28 had a scaled Jacobian under 0.2. With depth 0 in the file the
+# same code lost 52. Now 28 are lost at any depth, no quad is poor or not
+# convex, and the worst scaled Jacobian is 0.41 (all re-measured).
+# The re-cut keeps new edges near the wanted size (503eac6): Block_O 5 -> 4,
+# annulus 21 -> 17 (re-measured before/after that change).
+# MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16):
+# Block_O 4 -> 8, donut 28 -> 32 (re-measured before/after that change).
+# Scores rounded to 9 digits (tests/test_same_on_every_machine.py): annulus 17 -> 18.
+LOST_LIKE_MATLAB = {
+    "Block_O.14": 8,
+    "annulus_200pts.fort.14": 18,
+    "donut_domain.fort.14": 32,
+    "structuredMesh1.14": 0,
 }
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_default_pipeline_loss_is_documented(name):
+def test_loss_without_preserve_boundary_is_documented(name):
     m = _load(name)
-    q = run_pipeline(m)
-    assert _lost(m, q) == DEFAULT_LOST[name]
+    q = run_pipeline(m, preserve_boundary=False)
+    assert _lost(m, q) == LOST_LIKE_MATLAB[name]
     assert _interior_tris(q) == 0

@@ -1,9 +1,7 @@
-"""Synthetic negative fixtures for spec 007.
+"""Small meshes with one planted defect each.
 
-Each helper builds a mesh that plants exactly one violation. Because
-``CHILmesh.__init__`` triggers a degeneracy fallback that would silently
-repair some planted defects, fixtures construct a valid mesh first and
-then post-mutate ``connectivity_list``.
+``CHILmesh.__init__`` would silently repair some of the defects, so each helper
+builds a valid mesh first and then changes ``connectivity_list``.
 """
 from __future__ import annotations
 
@@ -60,7 +58,11 @@ def bowtie_quad_mesh() -> Any:
 
 
 def interior_triangle_mesh() -> Any:
-    """Plant an interior triangle: take the center element of a 3x3 quad grid and turn it into a tri whose verts are all interior."""
+    """Plant interior triangles: cut the center element of a 3x3 quad grid into two.
+
+    Both halves stay, because one half alone would leave a hole and the hole's
+    edge would make the remaining triangle a boundary triangle.
+    """
     pts = np.array(
         [
             [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0],
@@ -78,6 +80,8 @@ def interior_triangle_mesh() -> Any:
     )
     mesh = chilmesh.CHILmesh(connectivity=conn, points=pts, compute_layers=True)
     mesh.connectivity_list[4] = np.array([5, 6, 10, 5])
+    mesh.connectivity_list = np.vstack([mesh.connectivity_list, [5, 10, 9, 5]])
+    mesh.n_elems += 1
     _invalidate_caches(mesh)
     return mesh
 

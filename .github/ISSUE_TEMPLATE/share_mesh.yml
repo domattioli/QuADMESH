@@ -1,0 +1,50 @@
+name: Share a mesh
+description: Give a fort.14 mesh to the Valence test collection
+title: "mesh: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Triangles, quads or both are welcome. This issue is public, and so is every file in it. Remove anything confidential from the title line of the .14 file first.
+  - type: textarea
+    id: file
+    attributes:
+      label: Mesh file
+      description: Drag the .14 file here, packed as .zip. For a large file, paste a download link.
+    validations:
+      required: true
+  - type: dropdown
+    id: elements
+    attributes:
+      label: Elements
+      options: [Triangles, Quads, Both]
+    validations:
+      required: true
+  - type: dropdown
+    id: license
+    attributes:
+      label: License
+      options: [CC-BY-4.0, CC0-1.0, ODbL-1.0, Other (name it in the description)]
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Tool that made the mesh
+      placeholder: "e.g. ADMESH, SMS, OceanMesh2D"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Region, purpose and resolution.
+    validations:
+      required: true
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Consent
+      options:
+        - label: I have the right to share this mesh, and it may be redistributed under the license above.
+          required: true

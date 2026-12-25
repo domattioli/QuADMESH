@@ -1,84 +1,234 @@
-"""Quad-vertex merge. Port of MATLAB QuadVertexMerge_v2.m.
+"""Quad-vertex merge. Port of MATLAB QuadVertexMerge_v2.m with a quality guard.
 
-Identify quads whose diagonal verts are both valence-3 (i.e. surrounded by
-exactly 3 quads each). Removing such a quad and rewiring its 4 neighbours
-yields a net 5-quad → 4-quad reduction.
+A diamond is a quad (a, b, c, d) whose opposite corners a and c are interior
+vertices of valence 3. The merge removes the quad and joins c to a, so the four
+neighbours meet at one vertex of valence 4: five quads become four.
 
-Algorithm:
-    1. List diagonals (pairs of opposing verts in each quad) where both endpoints
-       are interior + valence-3.
-    2. Greedy disjoint selection: a quad is eligible only if it AND its 4
-       neighbours have not been used by an earlier merge in this pass.
-    3. For each eligible quad q with diagonal (v1, v2):
-         - Quads sharing v2 (the "side-2" neighbours) get v2 replaced with v1.
-         - Quad q is removed.
+MATLAB merges every diamond in index order and leaves the joined vertex at a.
+That can fold a neighbour. This port differs in three ways:
+    1. The joined vertex goes where the worst corner of its elements is best
+       (``_place``), not always to the place of a.
+    2. A merge is skipped when an element of the patch would still not be
+       strictly convex, or would be worse than both the worst element that the
+       patch had before and the ``quality_floor`` of the mesh.
+    3. Merges that share an element compete, and the best result wins. A
+       skipped merge blocks nothing.
+
+The four sides of a diamond touch a or c, so the domain boundary never changes.
+The elements of a patch keep its outline. If all of them are strictly convex
+and counter-clockwise, they cover the patch once: no hole, no overlap and no
+duplicate. The guard therefore needs no separate test for these.
 """
 
 from __future__ import annotations
+
+from typing import Iterator, NamedTuple, Optional
 
 import numpy as np
 
 from chilmesh import CHILmesh
 
+from ._rows import quad_row_mask
+from .cleanup_boundary_quads import _protected_mask, quality_floor
+from .doublet_collapse import fuse_doublet
 from .remove_unused import remove_unused_vertices
 
+_CONVEX_TOL = 1e-9
+_SEARCH_STEPS = 16
+_TURNS = np.arange(8) * np.pi / 4
+_DIRECTIONS = np.column_stack([np.cos(_TURNS), np.sin(_TURNS)])
 
-def quad_vertex_merge(mesh: CHILmesh) -> CHILmesh:
-    """One pass of QVM. Caller may loop until no eligible diagonals remain."""
+
+class _Merge(NamedTuple):
+    """One accepted merge: everything needed to rank it and to apply it."""
+
+    quality: float
+    elem: int
+    keep: int
+    point: np.ndarray
+    neighbours: list[int]
+    rows: list[list[int]]
+
+
+def _diamonds(
+    mesh: CHILmesh, boundary: set[int]
+) -> Iterator[tuple[int, tuple[int, int, int, int], list[int]]]:
+    """Yield (element, corners, neighbours) for each diamond, joining corner first.
+
+    A neighbour that is a triangle rules the diamond out. So does an element
+    that holds both corners, because the merge would repeat a vertex in it.
+    """
+    conn = mesh.connectivity_list
+    is_quad = quad_row_mask(conn)
+    for elem in np.flatnonzero(is_quad).tolist():
+        q = [int(v) for v in conn[elem]]
+        for a, b, c, d in ((q[0], q[1], q[2], q[3]), (q[1], q[2], q[3], q[0])):
+            if a in boundary or c in boundary:
+                continue
+            around_a = mesh.get_vertex_elements(a)
+            around_c = mesh.get_vertex_elements(c)
+            if len(around_a) != 3 or len(around_c) != 3 or around_a & around_c != {elem}:
+                continue
+            neighbours = sorted(int(e) for e in (around_a | around_c) - {elem})
+            if all(is_quad[e] for e in neighbours):
+                yield elem, (a, b, c, d), neighbours
+
+
+def _rewire(
+    mesh: CHILmesh, boundary: set[int], corners, neighbours: list[int], pinned: np.ndarray
+) -> Optional[list[list[int]]]:
+    """Rows of the patch after c is joined to a.
+
+    An interior side corner b or d of valence 3 keeps two elements only. Such a
+    doublet always holds a corner of at least 180 degrees, so the pair is fused
+    here and the patch is judged by the result. The joined vertex is a doublet
+    itself when both sides were fused. None if a pair cannot be fused or if a
+    vertex in ``pinned`` would disappear.
+    """
+    a, b, c, d = corners
+    rows = [[a if v == c else v for v in mesh.connectivity_list[e].tolist()]
+            for e in neighbours]
+    sides = [v for v in (b, d) if v not in boundary and len(mesh.get_vertex_elements(v)) == 3]
+    gone = sides + [a] * (len(sides) == 2)
+    if pinned[gone].any() or (a in gone and pinned[c]):
+        return None
+    for v in gone:
+        pair = [r for r in rows if v in r]
+        fused = fuse_doublet(*pair, v) if len(pair) == 2 else None
+        if fused is None:
+            return None
+        rows = [r for r in rows if v not in r] + [fused]
+    return rows
+
+
+def _worst_corner(
+    points: np.ndarray, rows: list[list[int]] | np.ndarray, a: int, places: np.ndarray
+) -> np.ndarray:
+    """Smallest corner sine of the quads ``rows`` with vertex ``a`` at each place.
+
+    The sine of a corner is its scaled Jacobian: 1 for a right angle, 0 for a
+    straight one, negative for a reflex corner. ``places`` is (k, 2); a corner
+    with an edge of zero length counts as -1.
+    """
+    rows = np.asarray(rows)
+    xy = np.repeat(points[rows, :2][None], len(places), axis=0)  # (k, quads, 4, 2)
+    xy[:, rows == a] = places[:, None]
+    after = np.roll(xy, -1, axis=2) - xy
+    before = np.roll(xy, 1, axis=2) - xy
+    cross = after[..., 0] * before[..., 1] - after[..., 1] * before[..., 0]
+    length = np.hypot(after[..., 0], after[..., 1]) * np.hypot(before[..., 0], before[..., 1])
+    sines = np.divide(cross, length, out=np.full_like(cross, -1.0), where=length > 0)
+    # Rounded, so that equal places tie on every processor.
+    return np.round(sines.min(axis=(1, 2)), 9)
+
+
+def _place(
+    points: np.ndarray, rows: list[list[int]], a: int, c: int, held: Optional[int] = None
+) -> tuple[float, np.ndarray]:
+    """Best (worst corner sine, position) for the joined vertex.
+
+    With ``held`` (a or c, a protected vertex) that is the only place.
+
+    Start from its own place, the place of c or their midpoint, whichever is
+    best; a tie keeps the earlier one. A pattern search with a shrinking step
+    then moves on only where the worst corner gets better. It rescues most
+    diamonds that would fold a neighbour at all three places. The depth is
+    taken from the line between a and c.
+    """
+    if held is not None:
+        return float(_worst_corner(points, rows, a, points[[held], :2])[0]), points[held].copy()
+    pa, pc = points[a, :2], points[c, :2]
+    places = np.array([pa, pc, 0.5 * (pa + pc)])
+    worst = _worst_corner(points, rows, a, places)
+    k = int(np.argmax(worst > worst.max() - 1e-12))
+    best, xy = float(worst[k]), places[k]
+    step = 0.5 * float(np.hypot(*(pc - pa)))
+    for _ in range(_SEARCH_STEPS):
+        places = xy + step * _DIRECTIONS
+        worst = _worst_corner(points, rows, a, places)
+        k = int(np.argmax(worst))
+        if worst[k] > best + 1e-12:
+            best, xy = float(worst[k]), places[k]
+        else:
+            step *= 0.5
+    axis = pc - pa
+    t = float(np.clip((xy - pa) @ axis / max(axis @ axis, 1e-300), 0.0, 1.0))
+    z = points[a, 2:] + t * (points[c, 2:] - points[a, 2:])
+    return best, np.concatenate([xy, z])
+
+
+def _plan(
+    mesh: CHILmesh, boundary: set[int], elem: int, corners, neighbours: list[int],
+    floor: float, pinned: np.ndarray,
+) -> Optional[_Merge]:
+    """The merge of one diamond, or None when the guard refuses it.
+
+    Two vertices in ``pinned`` cannot be joined. One of them can take the other
+    in, and stays where it is.
+    """
+    a, _b, c, _d = corners
+    if pinned[a] and pinned[c]:
+        return None
+    rows = _rewire(mesh, boundary, corners, neighbours, pinned)
+    if rows is None:
+        return None
+    patch = mesh.connectivity_list[[elem] + neighbours]
+    before = float(_worst_corner(mesh.points, patch, a, mesh.points[[a], :2])[0])
+    held = a if pinned[a] else c if pinned[c] else None
+    quality, point = _place(mesh.points, rows, a, c, held)
+    if quality <= _CONVEX_TOL or quality < min(floor, before):
+        return None
+    return _Merge(quality, elem, a, point, neighbours, rows)
+
+
+def quad_vertex_merge(
+    mesh: CHILmesh, compute_layers: bool = True, protected_points=None
+) -> CHILmesh:
+    """One pass of guarded vertex merges. Caller may loop until nothing changes.
+
+    Accepted merges are applied best result first, and each one claims its five
+    elements for the pass. The rest of the mesh is untouched, so a merge that
+    shares no element with an earlier one keeps the quality it was planned with.
+
+    ``compute_layers=False`` skips the layer peel of the new mesh. A vertex at
+    one of the ``(n, 2)`` ``protected_points`` is neither removed nor moved.
+
+    Returns:
+        A new CHILmesh without the removed quads and vertices, or ``mesh``
+        itself when no merge is possible.
+    """
     if mesh.connectivity_list.shape[1] != 4:
         return mesh
 
-    bdy_verts = set(int(v) for v in mesh.boundary_node_indices())
-    cl = mesh.connectivity_list
-
-    # Collect candidate diagonals per quad: (v0, v2) and (v1, v3).
-    eligible_quads = []  # (elem_id, v_keep, v_drop, side2_elems, side1_elems)
-    consumed = np.zeros(mesh.n_elems, dtype=bool)
-
-    for elem_id in range(mesh.n_elems):
-        row = cl[elem_id]
-        if int(row[2]) == int(row[3]):
-            continue  # tri (padded)
-        verts = row.astype(int).tolist()
-
-        for v1, v2 in ((verts[0], verts[2]), (verts[1], verts[3])):
-            if v1 in bdy_verts or v2 in bdy_verts:
-                continue
-            elems_v1 = list(mesh.get_vertex_elements(v1))
-            elems_v2 = list(mesh.get_vertex_elements(v2))
-            if len(elems_v1) != 3 or len(elems_v2) != 3:
-                continue
-
-            # All neighbours must be quads.
-            neighbours = set(int(e) for e in elems_v1 + elems_v2) - {elem_id}
-            if any(int(cl[n, 2]) == int(cl[n, 3]) for n in neighbours):
-                continue
-
-            # Disjointness with already-claimed quads.
-            if consumed[elem_id] or any(consumed[n] for n in neighbours):
-                continue
-
-            side1 = [int(e) for e in elems_v1 if int(e) != elem_id]
-            side2 = [int(e) for e in elems_v2 if int(e) != elem_id]
-            eligible_quads.append((elem_id, v1, v2, side2, side1))
-
-            consumed[elem_id] = True
-            for n in neighbours:
-                consumed[n] = True
-            break  # one diagonal per quad max
-
-    if not eligible_quads:
+    boundary = set(int(v) for v in mesh.boundary_node_indices())
+    floor = quality_floor(mesh.points, mesh.connectivity_list)
+    pinned = _protected_mask(mesh, protected_points)
+    plans = [_plan(mesh, boundary, *diamond, floor, pinned)
+             for diamond in _diamonds(mesh, boundary)]
+    # Rounded, so that float noise does not decide between equal merges.
+    plans = sorted(
+        (p for p in plans if p is not None), key=lambda p: (-round(p.quality, 9), p.elem)
+    )
+    if not plans:
         return mesh
 
-    new_rows = cl.copy()
-    to_delete = np.zeros(mesh.n_elems, dtype=bool)
-    for elem_id, v_keep, v_drop, side2, _side1 in eligible_quads:
-        for n in side2:
-            row = new_rows[n].copy()
-            row[row == v_drop] = v_keep
-            new_rows[n] = row
-        to_delete[elem_id] = True
+    conn = mesh.connectivity_list.copy()
+    points = mesh.points.copy()
+    claimed = np.zeros(mesh.n_elems, dtype=bool)
+    deleted = np.zeros(mesh.n_elems, dtype=bool)
+    for plan in plans:
+        patch = [plan.elem] + plan.neighbours
+        if claimed[patch].any():
+            continue
+        claimed[patch] = True
+        kept = plan.neighbours[: len(plan.rows)]
+        deleted[patch] = True
+        deleted[kept] = False
+        conn[kept] = plan.rows
+        points[plan.keep] = plan.point
 
-    new_rows = new_rows[~to_delete]
-    out = CHILmesh(new_rows, mesh.points.copy(), grid_name=getattr(mesh, "grid_name", None))
-    return remove_unused_vertices(out)
+    # The rebuild below drops the stranded vertices, so ``out`` itself needs no
+    # layers, adjacency or KD-trees (#137).
+    out = CHILmesh(conn[~deleted], points, grid_name=getattr(mesh, "grid_name", None),
+                   compute_layers=False, compute_adjacencies=False, build_spatial_indices=False)
+    return remove_unused_vertices(out, compute_layers=compute_layers)

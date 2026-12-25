@@ -1,6 +1,5 @@
-"""Interchange I/O: Gmsh .msh 2.2 ASCII and Wavefront .obj.
+"""Read and write Gmsh .msh 2.2 ASCII and Wavefront .obj.
 
-CHILmesh has .14 I/O only, so these small helpers live here (research R4).
 Files are 1-based; arrays in memory are 0-based. Element rows are triangles
 (3 columns) or quads (4); a mixed array uses (n, 4) with a triangle padded
 as [a, b, c, c] (negative entries are also dropped on write).

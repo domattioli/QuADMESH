@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite both the software (Zenodo) and the original thesis."
-title: "QuADMESH+: Quadrangular ADvanced Mesh generator"
+title: "QuADMESH: A Quadrangular ADvanced, automatic unstructured MESH generator for 2D shallow-water models"
 abstract: >-
   Python port of the MATLAB QuADMESH+ library: a layer-ordered
   triangle-to-quadrilateral mesh generator for hydrodynamic models,
@@ -12,12 +12,11 @@ authors:
   - family-names: Kubatko
     given-names: Ethan J.
     affiliation: "Ohio State University"
-license: PolyForm-Noncommercial-1.0.0
+license: Apache-2.0
 repository-code: "https://github.com/domattioli/QuADMESH"
 url: "https://github.com/domattioli/QuADMESH"
-version: 0.2.6
-# The release skill sets date-released at tag time.
-date-released: "2026-10-23"
+version: 0.3.0
+date-released: "2026-12-25"
 # Zenodo concept DOI: resolves to every version of this software.
 doi: 10.5281/zenodo.20350483
 identifiers:
@@ -36,4 +35,4 @@ preferred-citation:
   thesis-type: "Master's thesis"
   url: "http://rave.ohiolink.edu/etdc/view?acc_num=osu1500627779532088"
   doi: 10.5281/zenodo.23607233
-  notes: "DOI resolves to a corrected PDF with all references resolved; the OhioLINK copy was compiled without the bibliography pass."
+  notes: "The DOI resolves to a corrected PDF with all references resolved."

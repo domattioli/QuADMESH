@@ -366,9 +366,18 @@ def _geo_tri_counts(mesh: CHILmesh) -> tuple[int, int, int]:
 # Conforming sweep (SweepContext): leftover tris close on their live outer
 # ring instead of a hanging-node insertion. Block_O 264 -> 17,
 # structuredMesh1 22 -> 5.
+# MATLAB bookkeeping restored (tElemID split, CASE 2 fans + bridge, valence
+# choice): Block_O 17 -> 18 (re-measured: old code 17, new code 18);
+# structuredMesh1 unchanged.
+# Valence ruling (pooled bisection / vertex split, final-valence cost):
+# Block_O 18 -> 19, structuredMesh1 5 -> 4 (re-measured before/after).
+# #147: Block_O 19 -> 0, structuredMesh1 4 -> 0. This is the goal of #98: such a
+# quad has a corner of 180 degrees and is not valid, and the re-cut in
+# ``quadmesh.convexify`` replaces every one. With ``convex_quads=False`` the
+# counts are still 19 and 4.
 _GEO_TRI_BASELINE = {
-    "Block_O.14": 17,
-    "structuredMesh1.14": 5,
+    "Block_O.14": 0,
+    "structuredMesh1.14": 0,
 }
 
 
@@ -410,9 +419,13 @@ def test_boundary_geo_tri_baseline(fixture_name):
 # #108: the pairing-merge acceptance criterion (the offline lever named above)
 # rejects near-flat merges, so one boundary sliver splits to tris.
 # Conforming sweep (SweepContext): Block_O 261 -> 17, structuredMesh1 22 -> 4.
+# MATLAB bookkeeping restored: Block_O 17 -> 18 (old code 17, new code 18).
+# Valence ruling: Block_O 18 -> 19, structuredMesh1 4 -> 3 (re-measured).
+# #147: Block_O 19 -> 0, structuredMesh1 3 -> 0, for the reason given at
+# ``_GEO_TRI_BASELINE``.
 _GEO_TRI_FLAG_ON = {
-    "Block_O.14": 17,
-    "structuredMesh1.14": 4,
+    "Block_O.14": 0,
+    "structuredMesh1.14": 0,
 }
 
 

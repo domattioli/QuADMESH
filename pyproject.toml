@@ -1,21 +1,23 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "quadmesh"
-version = "0.2.6"
-description = "QuADMESH+ converts an existing shallow-water triangulation into a quadrilateral mesh by merging adjacent triangle pairs layer by layer (https://github.com/domattioli/QuADMESH)."
+version = "0.3.0"
+description = "QuADMESH converts an existing shallow-water triangulation into a quadrilateral mesh by merging adjacent triangle pairs layer by layer (https://github.com/domattioli/QuADMESH)."
 readme = "README.md"
-requires-python = ">=3.10"
-license = {file = "LICENSE"}
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
 authors = [
     { name = "Dominik Mattioli" },
 ]
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
-    "chilmesh>=1.5.5",
+    # 1.6.0 and 1.9.0 from PyPI are tested; 2.0.0 was tested before its release.
+    "chilmesh>=1.6.0,<3",
     "matplotlib>=3.6",
 ]
 
