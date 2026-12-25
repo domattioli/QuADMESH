@@ -6,11 +6,11 @@ Windows only, pre-alpha), used when importable. Route 2: the ``quadriflow``
 executable on PATH or named by ``QUADMESH_QUADRIFLOW``, run as a subprocess; on
 macOS only this route works.
 
-NOT VERIFIED: neither route was ever run. The call of the package was read from
-the source of its 0.0.4 wheel. The behavior on open planar meshes is unknown.
-QuadriFlow remeshes from a cross field and expects a manifold, usually closed,
-surface, so on an open planar domain it may move or drop boundary vertices or
-fail. The boundary columns of the results table report what it did.
+The package route was run with version 0.0.4 on three CHILmesh examples. The
+subprocess route was never run. QuadriFlow remeshes from a cross field and is
+made for surfaces. On open planar domains it moves boundary vertices, and some
+results have folded or overlapping quads. The boundary columns of the results
+table report what it did.
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ class QuadriFlow:
         return P.Availability(True, "unknown", exe, "")
 
     def _run_module(self, mesh, conn_in, faces, t0):
-        """UNVERIFIED: argument order follows the pyquadriflow 0.0.4 source."""
+        """Argument order of pyquadriflow 0.0.4."""
         fn = _py_remesh()
         try:
             c0 = time.perf_counter()
