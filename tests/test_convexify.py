@@ -31,6 +31,8 @@ from quadmesh.convexify import (
 BUNDLED = Path(chilmesh.__file__).parent / "data"
 CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
 RAW_SWEEP = CELLS.parent / "baselines" / "raw_sweep.json"
+# The coordinates behind the "xy" digests, to say how far a vertex moved.
+RAW_SWEEP_XY = RAW_SWEEP.with_name("raw_sweep_xy.npz")
 MESHES = ["Block_O.14", "annulus_200pts.fort.14", "donut_domain.fort.14", "structuredMesh1.14",
           "admesh_tri_h5.08_admesh.npz", "admesh_tri_h7.62_constant.npz"]
 
@@ -246,7 +248,13 @@ def test_switched_off_output_is_the_old_output_bit_for_bit(name, path):
     sweep, want = _sweep_and_reference(name, path)
     assert (sweep.n_elems, sweep.n_verts) == (want["quads"], want["vertices"])
     assert _digest(sweep.connectivity_list, "<i8") == want["connectivity"]
-    assert _digest(sweep.points[:, :2], "<f8") == want["xy"]
+    if _digest(sweep.points[:, :2], "<f8") != want["xy"]:
+        with np.load(RAW_SWEEP_XY) as stored:
+            old = stored[f"{name}|{path}"]
+        off = np.abs(sweep.points[:, :2] - old).max(axis=1)
+        rows = np.flatnonzero(off)
+        pytest.fail(f"{len(rows)} vertices moved, by {off.max():.3e} at most: " + "; ".join(
+            f"{i} from {old[i].tolist()} to {sweep.points[i, :2].tolist()}" for i in rows[:5]))
 
 
 @pytest.mark.parametrize("path", ["default", "fan"])
