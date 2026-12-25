@@ -16,8 +16,7 @@ license: Apache-2.0
 repository-code: "https://github.com/domattioli/QuADMESH"
 url: "https://github.com/domattioli/QuADMESH"
 version: 0.3.0
-# The release skill sets date-released at tag time.
-date-released: "2026-10-23"
+date-released: "2026-12-25"
 # Zenodo concept DOI: resolves to every version of this software.
 doi: 10.5281/zenodo.20350483
 identifiers:
