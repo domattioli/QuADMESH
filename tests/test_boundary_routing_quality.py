@@ -12,6 +12,7 @@ import os
 import numpy as np
 import pytest
 
+import chilmesh
 import chilmesh.data as chdata
 from chilmesh import CHILmesh
 
@@ -107,27 +108,59 @@ def test_padded_triangle_rows_are_accepted(pad):
     assert np.array_equal(got.points, want.points)
 
 
-@pytest.mark.parametrize("columns", [
-    (0, 1, 2, -1), (-1, 0, 1, 2), (0, 0, 1, 2), (0, 1, 1, 2), (0, 1, 0, 2), (0, 1, 2, 1)])
-@pytest.mark.parametrize("compute_layers", [True, False])
-def test_other_padding_is_refused(columns, compute_layers):
-    """CHILmesh reads a row with -1 as a quad, and the output was a mesh with
-    folded quads and several times the area. A vertex repeated in the first
-    three columns ended in "tri2quad produced empty mesh" or StopIteration. From
-    ``[a, b, c, b]`` CHILmesh builds no edge c-a, and interior triangles stayed."""
+CHILMESH_MAJOR = int(chilmesh.__version__.split(".")[0])
+REPAIRED = [(0, 1, 2, -1), (0, 0, 1, 2), (0, 1, 1, 2), (0, 1, 0, 2), (0, 1, 2, 1)]
+NEGATIVE_FIRST = (-1, 0, 1, 2)
+
+
+def _donut_rows(columns):
     mesh = _load("donut_domain.fort.14")
     tris = np.c_[np.asarray(mesh.connectivity_list)[:, :3], np.full(mesh.n_elems, -1)]
-    padded = CHILmesh(tris[:, columns], np.asarray(mesh.points), compute_layers=compute_layers)
+    return tris[:, columns], np.asarray(mesh.points)
+
+
+@pytest.mark.skipif(CHILMESH_MAJOR >= 2, reason="CHILmesh 2 repairs or refuses these rows itself")
+@pytest.mark.parametrize("columns", [*REPAIRED, NEGATIVE_FIRST])
+@pytest.mark.parametrize("compute_layers", [True, False])
+def test_other_padding_is_refused(columns, compute_layers):
+    """CHILmesh 1 reads a row with -1 as a quad, and the output was a mesh with
+    folded quads and several times the area. A vertex repeated in the first
+    three columns ended in "tri2quad produced empty mesh" or StopIteration. From
+    ``[a, b, c, b]`` CHILmesh 1 builds no edge c-a, and interior triangles stayed."""
+    rows, points = _donut_rows(columns)
+    padded = CHILmesh(rows, points, compute_layers=compute_layers)
     with pytest.raises(ValueError, match=r"Repeat a vertex .* three columns"):
         tri2quad(padded)
 
 
+@pytest.mark.skipif(CHILMESH_MAJOR >= 2, reason="CHILmesh 2 repairs this row itself")
 def test_one_wrongly_padded_row_is_refused():
     mesh = _load("donut_domain.fort.14")
     rows = np.asarray(mesh.connectivity_list)[:, [0, 1, 2, 0]]
     rows[7, 3] = rows[7, 1]
     with pytest.raises(ValueError, match=r"^1 triangle row.*the first is row 7: "):
         tri2quad(CHILmesh(rows, np.asarray(mesh.points)))
+
+
+@pytest.mark.skipif(CHILMESH_MAJOR < 2, reason="CHILmesh 1 does not repair these rows")
+@pytest.mark.parametrize("columns", REPAIRED)
+@pytest.mark.parametrize("compute_layers", [True, False])
+def test_padding_repaired_by_chilmesh_2_gives_the_plain_output(columns, compute_layers):
+    """CHILmesh 2 stores these rows as ``[a, b, c, a]``, so the quads must equal
+    those of the plain three-column triangles."""
+    rows, points = _donut_rows(columns)
+    plain = _donut_rows((0, 1, 2))[0]
+    want = tri2quad(CHILmesh(plain, points, compute_layers=compute_layers))
+    got = tri2quad(CHILmesh(rows, points, compute_layers=compute_layers))
+    assert np.array_equal(got.connectivity_list, want.connectivity_list)
+    assert np.array_equal(got.points, want.points)
+
+
+@pytest.mark.skipif(CHILMESH_MAJOR < 2, reason="CHILmesh 1 stores the row and tri2quad refuses it")
+def test_negative_first_vertex_is_refused_by_chilmesh_2():
+    rows, points = _donut_rows(NEGATIVE_FIRST)
+    with pytest.raises(ValueError, match="negative vertex id among its first three"):
+        CHILmesh(rows, points)
 
 
 @pytest.mark.parametrize("name", sorted(REFERENCE))
