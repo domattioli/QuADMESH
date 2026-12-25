@@ -169,6 +169,6 @@ Dominik Mattioli (repo owner): [GitHub](https://github.com/domattioli) | Ethan J
 
 ## 10. License
 
-Licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`), commercial use included. Versions up to 0.2.6 keep their old terms. The dependency CHILmesh has its own license; its versions 1.6.0 to 1.9.0 are for noncommercial use only. The owner asks you not to train AI models on this code: a request, not a condition (`AI-TRAINING.md`).
+QuADMESH itself is licensed under the Apache License 2.0. It needs `chilmesh`; `chilmesh` 1.6.0 to 1.9.0 is licensed for noncommercial use only. See `LICENSE` and `NOTICE`. Versions up to 0.2.6 of QuADMESH keep their old terms. The owner asks you not to train AI models on this code: a request, not a condition (`AI-TRAINING.md`).
 
 [Back to top](#table-of-contents)
