@@ -8,14 +8,15 @@ version = "0.3.0"
 description = "QuADMESH converts an existing shallow-water triangulation into a quadrilateral mesh by merging adjacent triangle pairs layer by layer (https://github.com/domattioli/QuADMESH)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = "PolyForm-Noncommercial-1.0.0 AND LicenseRef-Mattioli-NoAI-Training-1.0"
-license-files = ["LICENSE", "LICENSE-AI.md", "NOTICE", "LICENSES/*"]
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
 authors = [
     { name = "Dominik Mattioli" },
 ]
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
+    # 1.6.0 and 1.9.0 from PyPI are tested; 2.0.0 was tested before its release.
     "chilmesh>=1.6.0,<3",
     "matplotlib>=3.6",
 ]

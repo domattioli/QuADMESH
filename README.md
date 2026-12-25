@@ -25,7 +25,7 @@
   <a href="https://github.com/domattioli/QuADMESH/actions/workflows/tests.yml"><img src="https://github.com/domattioli/QuADMESH/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
   <a href="https://github.com/domattioli/QuADMESH/issues"><img src="https://img.shields.io/github/issues/domattioli/QuADMESH.svg" alt="Open issues"></a>
   <a href="https://doi.org/10.5281/zenodo.20350483"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.20350483.svg" alt="DOI"></a>
-  <a href="https://github.com/domattioli/QuADMESH/blob/v0.3.0/LICENSE"><img src="https://img.shields.io/badge/License-PolyForm%20NC%20%2B%20No--AI-red.svg" alt="License"></a>
+  <a href="https://github.com/domattioli/QuADMESH/blob/v0.3.0/LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License"></a>
 </p>
 
 ## Table of Contents
@@ -169,6 +169,6 @@ Dominik Mattioli (repo owner): [GitHub](https://github.com/domattioli) | Ethan J
 
 ## 10. License
 
-Licensed under the PolyForm Noncommercial License 1.0.0 (`LICENSE`) plus additional terms that forbid AI training (`LICENSE-AI.md`). Both apply. Notices: `NOTICE`. For commercial or AI-training licenses, open an issue or contact via https://github.com/domattioli.
+QuADMESH itself is licensed under the Apache License 2.0. It needs `chilmesh`; `chilmesh` 1.6.0 to 1.9.0 is licensed for noncommercial use only. See `LICENSE` and `NOTICE`. Versions up to 0.2.6 of QuADMESH keep their old terms. The owner asks you not to train AI models on this code: a request, not a condition (`AI-TRAINING.md`).
 
 [Back to top](#table-of-contents)

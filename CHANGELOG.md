@@ -4,10 +4,13 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.3.0] - unreleased
+## [Unreleased]
+
+## [0.3.0] - 2026-12-25
 
 ### What you have to do
-- **Install.** You need Python 3.11 or newer (3.10 before). pip installs `chilmesh` 1.6.0 or newer, below 3.
+- **License.** QuADMESH is now under the Apache License 2.0, so commercial use is allowed. The ban on AI training is gone; `AI-TRAINING.md` asks you not to train AI models on this code; that is a request, not a condition of the license. Versions up to 0.2.6 keep their old terms. `quadmesh` needs `chilmesh`, and versions 1.6.0 to 1.9.0 of `chilmesh` are for noncommercial use only.
+- **Install.** You need Python 3.11 or newer (3.10 before). pip installs `chilmesh` 1.6.0 or newer, below 3. Tested with 1.6.0, 1.9.0 and the code of 2.0.0 before its release.
 - **Choose a mode.** The default may still delete boundary vertices, as in MATLAB. `run_pipeline(preserve_boundary=True)` or `quadmesh --preserve-boundary` keeps them all, so coast and islands stay as they are, and now also gives more regular quads. The command prints how many boundary vertices were lost. No option gives the output of 0.2.6. The two modes side by side:
 
   | | Default | `preserve_boundary=True` |
@@ -90,7 +93,7 @@ Patch release: the per-layer sweep no longer leaves hanging nodes, and the thesi
 Documentation and metadata release, with one algorithm fix: the boundary layer is now routed as the thesis specifies.
 
 ### Added
-- `quadmesh-bench` and `quadmesh.benchmark`: adapter harness comparing QuADMESH+ with other triangle-to-quad methods and, when the executables are installed, Gmsh Blossom-Quad and QuadriFlow (subprocess only, nothing vendored). Results for the bundled meshes are in `docs/benchmarks/0.3.0/`. `scripts/compare_meshers.py` compares ten small meshes with Gmsh, HOHQMesh and QuadriFlow; the results are in `docs/benchmarks/0.3.0/mesher-comparison.md`.
+- `quadmesh-bench` and `quadmesh.benchmark`: adapter harness comparing QuADMESH+ with other triangle-to-quad methods and, when the executables are installed, Gmsh Blossom-Quad and QuadriFlow (subprocess only, nothing vendored). Results for the bundled meshes are in `docs/benchmarks/0.3.0/`.
 - `n_concave` in `compute_quality_stats` and `concave=N` in `format_quality_report`: count of quads with a reflex corner.
 - `docs/algorithm.md`: one long-form document for the thesis algorithm, the port as implemented, a thesis-versus-port difference table, the experimental global-matching fallback, its relation to Blossom-Quad (Remacle et al. 2012), and MATLAB parity status.
 - `tests/test_release_metadata.py`: guard test that fails when `CITATION.cff` or `README.md` names a DOI other than the Zenodo concept DOI `10.5281/zenodo.20350483`.
