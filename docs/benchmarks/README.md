@@ -55,7 +55,9 @@ python scripts/bench_quadmesh_plus.py --mesh path/to/mesh.14
 python scripts/diagnose_bad_quads.py --mesh path/to/mesh.14 --tag mymesh
 ```
 
-## Comparison with Gmsh, HOHQMesh and QuadriFlow
+## Comparison with Gmsh, HOHQMesh and QuadriFlow (preliminary)
+
+These results are preliminary. A more rigorous method is planned for a later release.
 
 Ten small meshes with 276 to 5,214 triangles, measured with QuADMESH 0.3.0 and ADMESH 1.3.0. Settings and measures were fixed before the full run. All tables, settings and limits are in [`0.3.0/mesher-comparison.md`](0.3.0/mesher-comparison.md). Median over the ten meshes, before the common optimizer:
 
