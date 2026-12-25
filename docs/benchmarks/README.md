@@ -57,22 +57,22 @@ python scripts/diagnose_bad_quads.py --mesh path/to/mesh.14 --tag mymesh
 
 ## Comparison with Gmsh, HOHQMesh and QuadriFlow
 
-Ten small meshes with 276 to 5,214 triangles, measured with QuADMESH 0.3.0. Settings and measures were fixed before the full run. All tables, settings and limits are in [`0.3.0/mesher-comparison.md`](0.3.0/mesher-comparison.md). Median over the ten meshes, before the common optimizer:
+Ten small meshes with 276 to 5,214 triangles, measured with QuADMESH 0.3.0 and ADMESH 1.3.0. Settings and measures were fixed before the full run. All tables, settings and limits are in [`0.3.0/mesher-comparison.md`](0.3.0/mesher-comparison.md). Median over the ten meshes, before the common optimizer:
 
 | Method | Meshes without a fault | Worst corner sine | Inner vertices with four quads | Triangles left | Input boundary points lost | Seconds |
 |---|---|---|---|---|---|---|
-| QuADMESH, default | 5 of 10 | 0.42 | 79.9 % | 0 | 3 | 0.36 |
-| QuADMESH, `preserve_boundary=True` | 10 of 10 | 0.51 | 92.9 % | 0 | 0 | 0.92 |
+| QuADMESH, default | 5 of 10 | 0.43 | 80.0 % | 0 | 3 | 0.31 |
+| QuADMESH, `preserve_boundary=True` | 10 of 10 | 0.53 | 92.7 % | 0 | 0 | 0.93 |
 | Gmsh Blossom on the same triangles | 10 of 10 | 0.30 | 87.8 % | 0 (up to 84) | 0 | 0.03 |
-| Gmsh Blossom on its own triangles | 10 of 10 | 0.28 | 85.3 % | 4 | 82 | 0.04 |
-| Gmsh, algorithm 8, all quads | 10 of 10 | 0.41 | 90.7 % | 0 | 82 | 0.03 |
-| Gmsh Packing of Parallelograms | 10 of 10 | 0.66 | 95.3 % | 0 | 82 | 0.54 |
-| HOHQMesh | 10 of 10 | 0.80 | 85.6 % | 0 | 81 | 0.35 |
-| QuadriFlow | 0 of 10 | -0.75 | 99.4 % | 0 | 103 | 0.27 |
+| Gmsh Blossom on its own triangles | 10 of 10 | 0.28 | 85.6 % | 7 | 82 | 0.03 |
+| Gmsh, algorithm 8, all quads | 10 of 10 | 0.45 | 90.7 % | 0 | 82 | 0.03 |
+| Gmsh Packing of Parallelograms | 10 of 10 | 0.70 | 95.3 % | 0 | 82 | 0.56 |
+| HOHQMesh | 10 of 10 | 0.80 | 85.6 % | 0 | 81 | 0.31 |
+| QuadriFlow | 0 of 10 | -0.50 | 99.3 % | 0 | 103 | 0.25 |
 
 - A fault is a lost corner of the outline, a folded quad or an overlap. The default mode of QuADMESH loses corners on five meshes.
 - The last four rows and Gmsh on its own triangles make a new mesh from the outline. If you do not need the input triangles or their boundary points, HOHQMesh and Gmsh Packing give better worst corners than QuADMESH.
-- The methods that start from the given triangles are the first three. There QuADMESH with `preserve_boundary=True` leaves no triangles and has more vertices with four quads on 8 of 10 meshes. Gmsh Blossom is 12 to 62 times as fast.
+- The methods that start from the given triangles are the first three. There QuADMESH with `preserve_boundary=True` leaves no triangles and has more vertices with four quads on 8 of 10 meshes. Gmsh Blossom is 17 to 74 times as fast.
 - QuadriFlow is made for 3D surfaces, so its row does not show its quality.
 - Element counts differ, on two coarse meshes up to about four times.
 

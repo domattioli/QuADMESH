@@ -397,7 +397,10 @@ Limits of the comparison:
   This text was corrected after a second reading of the results; no number changed.
 - Trials used `unit_disk`, `notched_rectangle` and `donut`. The input size of `l_shape`
   was also adjusted before the full run, to get an even triangle count.
-- ADMESH is version 1.2.0 of the PyPI package `admesh2d`."""
+- ADMESH is the PyPI package `admesh2d`. The first full run used version 1.2.0. This is
+  the second one, with 1.3.0 and the same settings. The six ADMESH inputs keep their
+  number of triangles, but some vertices moved. Rows on the four CHILmesh examples did
+  not change, except for the times."""
 
 
 def report(data):
