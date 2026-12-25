@@ -115,9 +115,10 @@ def test_preserve_boundary_keeps_every_boundary_vertex(name):
 # annulus 21 -> 17 (re-measured before/after that change).
 # MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16):
 # Block_O 4 -> 8, donut 28 -> 32 (re-measured before/after that change).
+# Scores rounded to 9 digits (tests/test_same_on_every_machine.py): annulus 17 -> 18.
 LOST_LIKE_MATLAB = {
     "Block_O.14": 8,
-    "annulus_200pts.fort.14": 17,
+    "annulus_200pts.fort.14": 18,
     "donut_domain.fort.14": 32,
     "structuredMesh1.14": 0,
 }

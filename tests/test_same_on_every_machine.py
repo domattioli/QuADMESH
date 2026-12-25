@@ -7,6 +7,7 @@ The tests change the last digit at random, as another machine would.
 from __future__ import annotations
 
 import importlib
+import math
 import pkgutil
 from pathlib import Path
 
@@ -38,8 +39,13 @@ def _load(name: str) -> CHILmesh:
     return CHILmesh.read_from_fort14(BUNDLED / name)
 
 
+# Everything whose last digit depends on the processor, the math library or the BLAS.
+SHAKEN = {"hypot", "arccos", "arctan2", "norm", "sqrt", "sin", "cos", "arcsin", "dot", "cross", "einsum",
+          "acos", "atan2"}
+
+
 class _OtherMachine:
-    """numpy with another last digit in lengths and angles."""
+    """numpy or math with another last digit in lengths, angles and products."""
 
     def __init__(self, seed: int, part=np) -> None:
         self._rng, self._part = np.random.default_rng(seed), part
@@ -50,12 +56,15 @@ class _OtherMachine:
             other = _OtherMachine(0, found)
             other._rng = self._rng
             return other
-        if name not in ("hypot", "arccos", "arctan2", "norm"):
-            return found
+        return self.shake(found) if name in SHAKEN else found
 
+    def shake(self, found):
         def shaken(*args, **kwargs):
             value = found(*args, **kwargs)
-            return value * (1.0 + self._rng.integers(-1, 2, np.shape(value)) * np.finfo(float).eps)
+            if np.asarray(value).dtype != float:
+                return value
+            value = value * (1.0 + self._rng.integers(-1, 2, np.shape(value)) * np.finfo(float).eps)
+            return value if np.ndim(value) else float(value)
 
         return shaken
 
@@ -67,11 +76,17 @@ def test_last_digit_does_not_change_the_quads(name, run, monkeypatch):
     want = RUNS[run](_load(name))
     parts = [importlib.import_module(f"quadmesh.{m.name}") for m in pkgutil.iter_modules(quadmesh.__path__)
              if m.name != "__main__"]
-    parts = [p for p in parts if getattr(p, "np", None) is np]
-    assert len(parts) > 10
+    # ``np`` and ``math`` as modules, and functions taken from ``math`` by name.
+    whole = [(p, k, m) for p in parts for k, m in (("np", np), ("math", math)) if getattr(p, k, None) is m]
+    single = [(p, k) for p in parts for k in SHAKEN
+              if hasattr(math, k) and getattr(p, k, None) is getattr(math, k)]
+    assert len(whole) > 10
+    assert ("quadmesh._regular", "hypot") in {(p.__name__, k) for p, k in single}
     for seed in (1, 2, 3):
-        for part in parts:
-            monkeypatch.setattr(part, "np", _OtherMachine(seed))
+        for part, key, module in whole:
+            monkeypatch.setattr(part, key, _OtherMachine(seed, module))
+        for part, key in single:
+            monkeypatch.setattr(part, key, _OtherMachine(seed).shake(getattr(math, key)))
         got = RUNS[run](_load(name))
         np.testing.assert_array_equal(got.connectivity_list, want.connectivity_list)
         np.testing.assert_allclose(got.points, want.points, rtol=0, atol=1e-9)

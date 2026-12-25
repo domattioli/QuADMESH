@@ -32,7 +32,8 @@ CELLS = Path(__file__).resolve().parent / "fixtures" / "fan_cells"
 # 0.42, 0.40, 0.44 -> 0.63, 0.41, 0.58. Edges over 1.4 times the size: 0.1, 0.7, 0.2 %
 # -> 0.6, 0.1, 0.4 %.
 # MATLAB merge rule on counter-clockwise paths (docs/MAPPING.md, item 16): 503, 761, 335 before.
-DEFAULT_QUADS = {"5.08_admesh": 506, "5.08_constant": 717, "7.62_constant": 341}
+# Scores rounded to 9 digits (tests/test_same_on_every_machine.py): 5.08_admesh 506 -> 504.
+DEFAULT_QUADS = {"5.08_admesh": 504, "5.08_constant": 717, "7.62_constant": 341}
 
 
 def _load(name):

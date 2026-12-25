@@ -4,31 +4,27 @@
       "quads": 2680,
       "vertices": 2890,
       "connectivity": "54e960f018d691e8c7282344fc6b8b25e072a7a149866488d18bda4237b90268",
-      "xy": "18bea33332d3b0a2358ab1e2fc1c4d927540008f5d010765c164b43a9afc8689",
       "z": "415a067c5f6aa06b06d9499dc1646d056066ca6a50470c0cdadfe3d00cc37173"
     },
     "fan": {
-      "quads": 3007,
-      "vertices": 3258,
-      "connectivity": "c9d2479990336332a56e3a6e161bcda43bda98c7a206d24b367655954de41d41",
-      "xy": "e8de7f8a8c3d7f6da0fd756bff573b6e3e8b3844a9e80558f925bd8341de9d5f",
-      "z": "0d5fd0241cd010b84991a8d32db996ffff12addf1e50d119975b27d983cc736d"
+      "quads": 3001,
+      "vertices": 3250,
+      "connectivity": "d4e3bfed0485a65dd9bfd80b8d49e939f2d229953950c031d249bbd3d0161816",
+      "z": "bc3f68f61a8f7b54f35c2fb83e4812d843d77083141affcb5e49f416e34d5b13"
     }
   },
   "annulus_200pts.fort.14": {
     "default": {
-      "quads": 356,
+      "quads": 355,
       "vertices": 465,
-      "connectivity": "fd042dd662a6d56b6d0af762ff53c28dec4eaad0fdceb6bbed90a9f8ea143880",
-      "xy": "2e941ca8dd90a5158308b7dffcf29dae56cd64ee609d63ce0bcc70e41c43a5b0",
+      "connectivity": "f0bd089eb579548d09c79a498808fdfd2c468f543e8056fde493fec94a585e8c",
       "z": "d18a7e408ddf2df50f87ee7de3619221a0164f6fb2ca7e4a9be421c609ac5483"
     },
     "fan": {
-      "quads": 537,
-      "vertices": 671,
-      "connectivity": "10c368b2ae5b75c910a3f408e6ba70d1c079d0aeba0596a503d5e2423da9d7d3",
-      "xy": "8faa9cc6d9665aba79e3076f04bba0d040abc5ad7fa7b03badfaa45b7dcc5c4d",
-      "z": "5edbf25fc63ee17a3838922aacb049c7272cf94d71e01858dd490079a50e95db"
+      "quads": 540,
+      "vertices": 677,
+      "connectivity": "4e51ebef44537016fb75be224da1ee226fa4a9beb4182f259de057555efbe042",
+      "z": "0ec9cd6a4b73ba2237a8995abf57f7a7605d85a0d7939c4a62250a435d4fa525"
     }
   },
   "donut_domain.fort.14": {
@@ -36,14 +32,12 @@
       "quads": 142,
       "vertices": 192,
       "connectivity": "f9a44600d1cb01687d4b6cc7c84b987ea3609b8162fc65fd30847c41da560dd4",
-      "xy": "aa237b2ad3a2e98e5c31231f01c2eb5b8529e1deaf223f7575181d79e384624b",
       "z": "8c41a934be9a3416df5cbf62fc2096ce877768c7b92fa710bae5dcab2e0ebcab"
     },
     "fan": {
       "quads": 154,
       "vertices": 204,
       "connectivity": "8d99dd1453dad9e0976fc2a29226bd4f09f9f22555627956b3595fa4943c1990",
-      "xy": "a04264521cb2577e6a8a22a0478dd3ba26bee0cb80312bd1369e01b6e2479d2a",
       "z": "2020922b2cdccf7d386589abbe47d7d56d0467728a870076bb675fe0328c0f30"
     }
   },
@@ -52,14 +46,12 @@
       "quads": 330,
       "vertices": 374,
       "connectivity": "9e73b623ef8b4f8ff4da2e94f253fc2df8413b7b5e33370ea99e99e4bd376c3f",
-      "xy": "79a359611470bd01e6c1075d316ad2094a1fbe3a788decdcf9020a1ae57a24d7",
       "z": "cda258b2a722a9336224ca9bb3997f0761213a8dac68d24b5fed88d80f18e2a3"
     },
     "fan": {
       "quads": 330,
       "vertices": 374,
       "connectivity": "9e73b623ef8b4f8ff4da2e94f253fc2df8413b7b5e33370ea99e99e4bd376c3f",
-      "xy": "79a359611470bd01e6c1075d316ad2094a1fbe3a788decdcf9020a1ae57a24d7",
       "z": "cda258b2a722a9336224ca9bb3997f0761213a8dac68d24b5fed88d80f18e2a3"
     }
   },
@@ -67,15 +59,13 @@
     "default": {
       "quads": 535,
       "vertices": 616,
-      "connectivity": "ef89176d32340d97dffa2a2746da17cf1b57231d1a8704cd278bd4c605356b63",
-      "xy": "cc58594ccf06446b9fe8d5a9090754c6088f62587c62339328c47b5d231a01e1",
+      "connectivity": "bf02305670d6318cf835480ade3e9ec2205f4a40429815876f912b897fe83b45",
       "z": "89f568fbb9127296120b4039db15af48d0c7b8441f74a218e12d57bc4ae3cf9e"
     },
     "fan": {
       "quads": 587,
       "vertices": 672,
-      "connectivity": "ed9139d27d555616733db5bc4fe64dada68e2af5d642b1efdbb20e7c8a71b9e3",
-      "xy": "bb3bb5b3ff176d6fafd05e05d832832b31b759678866f4bc8ac9c45cbc700596",
+      "connectivity": "62beb23c7344e27462818147d2dc840c34c16ba7bc3ba20cdf7459d1527a2b7d",
       "z": "e5de309f5ef2a62e799302c8b6349e5eadc39be00983b349a4298a20ae21b4d5"
     }
   },
@@ -84,14 +74,12 @@
       "quads": 345,
       "vertices": 395,
       "connectivity": "47e67e70ea22c7720f3cb51a580d9e197f15edd74bcc1762b8e41b0ad14cd9c1",
-      "xy": "8f1bcad43af448b17795ed600f8b6c1f616f94de2d59effb319053172e199a45",
       "z": "cdc28654cccd0ec8715c94a7c57162af4c223e85bfbb8100c1eb6802cbec5fb6"
     },
     "fan": {
       "quads": 379,
       "vertices": 431,
-      "connectivity": "f701f03ff1326cc8cc41e399c24ead085ea6e621d6d5aab6a29c9d9760d4534d",
-      "xy": "c3a294bd4d5396381c829f5d294771d1e933920f806743931d43d85acc4aa57b",
+      "connectivity": "9715d5ddf1bf60594d620d75123d13704e15ca5502ef4f8d9d4edc1e65bb93c6",
       "z": "2c4be4a2ccde81e16db8987ed49e61e3bd8eb2c9ce20cd25cd792e95e381897f"
     }
   }
