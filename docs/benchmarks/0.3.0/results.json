@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "quadmesh_version": "0.3.0",
-  "date": "2026-12-24",
+  "date": "2026-12-25",
   "command": "quadmesh-bench --bundled --out docs/benchmarks/0.3.0",
   "tools": {
     "quadmesh-plus": "0.3.0",
@@ -49,7 +49,7 @@
       "skew_std": 0.14261358042608174,
       "pct_bad": 0.26345502446368085,
       "n_concave": 0,
-      "runtime_s": 2.010101375999511,
+      "runtime_s": 1.4915517800000089,
       "boundary_lost": 8,
       "boundary_added": 12,
       "message": ""
@@ -69,7 +69,7 @@
       "skew_std": 0.12752137597013952,
       "pct_bad": 0.3462603878116344,
       "n_concave": 0,
-      "runtime_s": 0.3898908390001452,
+      "runtime_s": 0.43919972099956794,
       "boundary_lost": 0,
       "boundary_added": 0,
       "message": ""
@@ -119,19 +119,19 @@
       "adapter": "quadmesh-plus",
       "status": "ok",
       "n_verts_in": 380,
-      "n_verts_out": 503,
-      "n_elems": 403,
+      "n_verts_out": 501,
+      "n_elems": 400,
       "quad_fraction": 1.0,
       "residual_tris_interior": 0,
       "residual_tris_boundary": 0,
-      "skew_mean": 0.5587614928476035,
-      "skew_min": 0.26216163080377586,
-      "skew_std": 0.17323446668143772,
-      "pct_bad": 9.429280397022332,
+      "skew_mean": 0.5315353755855632,
+      "skew_min": 0.26245579098319705,
+      "skew_std": 0.17940573645358668,
+      "pct_bad": 12.0,
       "n_concave": 0,
-      "runtime_s": 2.2683956979999493,
-      "boundary_lost": 17,
-      "boundary_added": 37,
+      "runtime_s": 2.419208418999915,
+      "boundary_lost": 18,
+      "boundary_added": 40,
       "message": ""
     },
     {
@@ -149,7 +149,7 @@
       "skew_std": 0.19319166579822875,
       "pct_bad": 26.575342465753426,
       "n_concave": 0,
-      "runtime_s": 0.04354479299945524,
+      "runtime_s": 0.033812603000114905,
       "boundary_lost": 0,
       "boundary_added": 0,
       "message": ""
@@ -209,7 +209,7 @@
       "skew_std": 0.1960077470186876,
       "pct_bad": 3.5714285714285716,
       "n_concave": 0,
-      "runtime_s": 0.4999057229979371,
+      "runtime_s": 0.5303512580003371,
       "boundary_lost": 32,
       "boundary_added": 0,
       "message": ""
@@ -229,7 +229,7 @@
       "skew_std": 0.18565339216752888,
       "pct_bad": 7.6923076923076925,
       "n_concave": 0,
-      "runtime_s": 0.02509514800112811,
+      "runtime_s": 0.016880682000191882,
       "boundary_lost": 0,
       "boundary_added": 0,
       "message": ""
@@ -289,7 +289,7 @@
       "skew_std": 3.0983812390719753e-07,
       "pct_bad": 0.0,
       "n_concave": 0,
-      "runtime_s": 0.11421364199850359,
+      "runtime_s": 0.08978492299956997,
       "boundary_lost": 0,
       "boundary_added": 0,
       "message": ""
@@ -309,7 +309,7 @@
       "skew_std": 0.0,
       "pct_bad": 0.0,
       "n_concave": 0,
-      "runtime_s": 0.03956158400251297,
+      "runtime_s": 0.02903747700020176,
       "boundary_lost": 0,
       "boundary_added": 0,
       "message": ""
